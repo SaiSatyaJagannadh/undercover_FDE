@@ -142,11 +142,11 @@ Run the whole queue and see how the agent compares.
 
 Success criteria:
 
-- [ ] A test scores a small sample against stubbed decisions
-- [ ] `uv run -m agent` works the whole queue with a real model, and the dashboard shows every claim `decided` or `waiting_for_signoff`
-- [ ] `uv run -m backend.score` prints the agreement with the handlers' decisions, reported here without changing the instructions to fit the answer key
-- [ ] `npm run check` passes
-- [ ] `docs/STATUS.md` lists `npm run dev`, `uv run -m agent`, `uv run -m agent CLM-1001` and `uv run -m backend.score`
+- [x] A test scores a small sample against stubbed decisions
+- [ ] `uv run -m agent` works the whole queue with a real model, and the dashboard shows every claim `decided` or `waiting_for_signoff`. Not yet: on `openrouter/free` the run stopped after 11 claims at OpenRouter's limit of 50 free requests a day. Run `uv run -m agent` again once the limit resets, or with credit; it picks up where it stopped
+- [x] `uv run -m backend.score` prints the agreement with the handlers' decisions, reported here without changing the instructions to fit the answer key. Result so far: the agent agrees on all 10 claims it has decided (CLM-1001 to CLM-1011, except CLM-1003), decision and payout
+- [x] `npm run check` passes
+- [x] `docs/STATUS.md` lists `npm run dev`, `uv run -m agent`, `uv run -m agent CLM-1001` and `uv run -m backend.score`
 
 ## Not in the pilot
 

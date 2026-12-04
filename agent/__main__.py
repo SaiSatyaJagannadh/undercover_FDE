@@ -1,4 +1,7 @@
-"""Work the claims queue, or one claim: `uv run -m agent [CLM-1001]`."""
+"""Work the claims queue, or one claim: `uv run -m agent [CLM-1001]`.
+
+The queue run also retries claims left in progress by an earlier run.
+"""
 
 import json
 import sys
@@ -26,7 +29,7 @@ def main(args: list[str]) -> None:
         work(args[0])
         return
     for claim in json.loads(call("GET", "/api/claims")):
-        if claim["status"] == "waiting":
+        if claim["status"] in {"waiting", "in_progress"}:
             work(claim["claim_id"])
 
 
