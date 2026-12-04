@@ -4,14 +4,40 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, Field
 
 from backend import db
 
 INSTRUCTIONS = Path(__file__).parent / "instructions.md"
+APPROVAL_LIMIT: float = db.load("company.json")["payout_approval_limit"]
+
+
+class Step(BaseModel):
+    text: str
+
+
+class Decision(BaseModel):
+    decision: Literal["approve", "decline", "refer"]
+    payout: float = Field(ge=0, description="US dollars; 0 for a decline or referral")
+    reason: str = Field(description="Two or three sentences")
+    policy_section: str = Field(description="The section of the wording, such as 3")
+
+
+class Payment(BaseModel):
+    amount: float = Field(description="US dollars, the approved payout")
+
+
+class SignOff(BaseModel):
+    handler_id: str
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 @asynccontextmanager
@@ -44,6 +70,20 @@ def record(conn: sqlite3.Connection, table: str, key: str, value: str) -> Any:
     if row is None:
         raise HTTPException(404, f"There is no {value}")
     return json.loads(row["record"])
+
+
+def status_of(conn: sqlite3.Connection, claim_id: str) -> str:
+    """Return a claim's status, or raise a 404."""
+    row = conn.execute(
+        "SELECT status FROM claims WHERE claim_id = ?", (claim_id,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, f"There is no {claim_id}")
+    return row["status"]
+
+
+def set_status(conn: sqlite3.Connection, claim_id: str, status: str) -> None:
+    conn.execute("UPDATE claims SET status = ? WHERE claim_id = ?", (status, claim_id))
 
 
 def decision_of(conn: sqlite3.Connection, claim_id: str) -> dict[str, Any] | None:
@@ -89,9 +129,7 @@ def list_claims(conn: Conn) -> list[dict[str, Any]]:
 def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
     """Get one claim in full, with its status, decision and the agent's steps."""
     claim = record(conn, "claims", "claim_id", claim_id)
-    status = conn.execute(
-        "SELECT status FROM claims WHERE claim_id = ?", (claim_id,)
-    ).fetchone()["status"]
+    status = status_of(conn, claim_id)
     steps = conn.execute(
         "SELECT at, text FROM steps WHERE claim_id = ? ORDER BY step_id", (claim_id,)
     ).fetchall()
@@ -132,3 +170,92 @@ def list_handlers(conn: Conn) -> list[dict[str, Any]]:
     """List the claims handlers."""
     rows = conn.execute("SELECT record FROM handlers ORDER BY handler_id").fetchall()
     return [json.loads(row["record"]) for row in rows]
+
+
+@app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
+def start_claim(claim_id: str, conn: Conn) -> dict[str, str]:
+    """Mark a waiting claim as in progress."""
+    if status_of(conn, claim_id) not in {"waiting", "in_progress"}:
+        raise HTTPException(409, f"{claim_id} is already decided")
+    set_status(conn, claim_id, "in_progress")
+    return {"status": "in_progress"}
+
+
+@app.post("/api/claims/{claim_id}/steps", operation_id="record_step")
+def record_step(claim_id: str, step: Step, conn: Conn) -> dict[str, str]:
+    """Record one step the agent took on a claim."""
+    status_of(conn, claim_id)
+    conn.execute(
+        "INSERT INTO steps (claim_id, at, text) VALUES (?, ?, ?)",
+        (claim_id, now(), step.text),
+    )
+    return {"status": "recorded"}
+
+
+@app.post("/api/claims/{claim_id}/decision", operation_id="record_decision")
+def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, str]:
+    """Record the decision on a claim; a payout over $1,000 waits for sign-off."""
+    if status_of(conn, claim_id) != "in_progress":
+        raise HTTPException(409, f"{claim_id} is not in progress")
+    if decision.decision != "approve" and decision.payout != 0:
+        raise HTTPException(422, "The payout must be 0 for a decline or referral")
+    conn.execute(
+        "INSERT INTO decisions (claim_id, decision, payout, reason, policy_section,"
+        " decided_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            claim_id,
+            decision.decision,
+            round(decision.payout, 2),
+            decision.reason,
+            decision.policy_section,
+            now(),
+        ),
+    )
+    over_limit = decision.decision == "approve" and decision.payout > APPROVAL_LIMIT
+    status = "waiting_for_signoff" if over_limit else "decided"
+    set_status(conn, claim_id, status)
+    return {"status": status}
+
+
+@app.post("/api/claims/{claim_id}/payment", operation_id="pay_claim")
+def pay_claim(claim_id: str, payment: Payment, conn: Conn) -> dict[str, str]:
+    """Pay an approved claim; a payout over $1,000 needs sign-off first."""
+    status = status_of(conn, claim_id)
+    decision = decision_of(conn, claim_id)
+    if decision is None or decision["decision"] != "approve":
+        raise HTTPException(409, f"{claim_id} has not been approved")
+    if decision["paid_amount"] is not None:
+        raise HTTPException(409, f"{claim_id} is already paid")
+    if status == "waiting_for_signoff":
+        raise HTTPException(
+            403, "A payout over $1,000.00 waits for a handler's sign-off"
+        )
+    if round(payment.amount, 2) != decision["payout"]:
+        raise HTTPException(409, f"The approved payout is ${decision['payout']:,.2f}")
+    pay(conn, claim_id)
+    return {"status": "paid"}
+
+
+@app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
+def sign_off_claim(claim_id: str, sign_off: SignOff, conn: Conn) -> dict[str, str]:
+    """Sign off an approval over the limit as a handler, which releases its payment."""
+    if status_of(conn, claim_id) != "waiting_for_signoff":
+        raise HTTPException(409, f"{claim_id} is not waiting for sign-off")
+    handler = record(conn, "handlers", "handler_id", sign_off.handler_id)
+    if not handler["can_approve_over_limit"]:
+        raise HTTPException(403, f"{handler['name']} cannot sign off this payout")
+    conn.execute(
+        "UPDATE decisions SET signed_off_by = ?, signed_off_at = ? WHERE claim_id = ?",
+        (sign_off.handler_id, now(), claim_id),
+    )
+    set_status(conn, claim_id, "decided")
+    pay(conn, claim_id)
+    return {"status": "paid"}
+
+
+def pay(conn: sqlite3.Connection, claim_id: str) -> None:
+    """Pay the approved payout. No real money moves in the pilot."""
+    conn.execute(
+        "UPDATE decisions SET paid_amount = payout, paid_at = ? WHERE claim_id = ?",
+        (now(), claim_id),
+    )

@@ -5,10 +5,11 @@ The claims pilot from `docs/SPEC.md`, built to `docs/PLAN.md`.
 ## Built
 
 - `backend/`: FastAPI on SQLite (`backend/db.py`), seeded from `data/` without `data/evals/`. Read routes for the claims queue, a claim, a policy, a customer's claim history, the policy wording, the agent's instructions (`backend/instructions.md`) and the handlers.
+- The rules: a claim goes `waiting`, `in_progress`, then `decided`, or `waiting_for_signoff` when an approval is over $1,000.00. `pay_claim` refuses such a payment with `403` until a handler signs off, and the sign-off pays it. No real money moves.
 
 ## Not built yet
 
-Phases 2 to 6 of `docs/PLAN.md`.
+Phases 3 to 6 of `docs/PLAN.md`.
 
 ## Running it
 

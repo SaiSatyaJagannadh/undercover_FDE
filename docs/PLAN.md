@@ -83,10 +83,10 @@ The write routes and the rules.
 
 Success criteria:
 
-- [ ] Tests cover each state change and each refusal above
-- [ ] A test approves $1,250.00, tries to pay it and gets `403`, signs off as `HND-01`, and finds the claim `decided` and paid $1,250.00
-- [ ] A test approves $420.00, pays it and finds the claim `decided` and paid
-- [ ] `npm run check:python` passes with coverage of 80% or more
+- [x] Tests cover each state change and each refusal above
+- [x] A test approves $1,250.00, tries to pay it and gets `403`, signs off as `HND-01`, and finds the claim `decided` and paid $1,250.00
+- [x] A test approves $420.00, pays it and finds the claim `decided` and paid
+- [x] `npm run check:python` passes with coverage of 80% or more
 
 ## Phase 3: The UnderCover Agent
 
