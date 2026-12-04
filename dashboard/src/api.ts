@@ -84,3 +84,10 @@ export const STATUS_LABELS: Record<Status, string> = {
   waiting_for_signoff: "Waiting for sign-off",
   decided: "Decided",
 };
+
+export interface Handler {
+  handler_id: string;
+  name: string;
+  role: string;
+  can_approve_over_limit: boolean;
+}

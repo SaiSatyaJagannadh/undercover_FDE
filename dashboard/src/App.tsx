@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ClaimView } from "./ClaimView";
+import { Instructions } from "./Instructions";
 import { Queue } from "./Queue";
 import "./styles.css";
 
@@ -28,8 +29,18 @@ export function App() {
           <a href="#/">UnderCover</a>
         </h1>
         <span className="tagline">Claims</span>
+        <nav>
+          <a href="#/">Queue</a>
+          <a href="#/instructions">Instructions</a>
+        </nav>
       </header>
-      <main>{claimId ? <ClaimView claimId={claimId} /> : <Queue />}</main>
+      <main>{page(hash, claimId)}</main>
     </>
   );
+}
+
+function page(hash: string, claimId: string | undefined) {
+  if (claimId) return <ClaimView claimId={claimId} />;
+  if (hash === "#/instructions") return <Instructions />;
+  return <Queue />;
 }

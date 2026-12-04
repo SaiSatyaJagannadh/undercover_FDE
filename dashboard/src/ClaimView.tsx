@@ -7,23 +7,39 @@ import {
   type Decision,
   type Policy,
 } from "./api";
+import { SignOff } from "./SignOff";
 import { StatusLabel } from "./StatusLabel";
 
 export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
   const [claim, setClaim] = useState<Claim | null>(null);
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [failed, setFailed] = useState(false);
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     void getJson<Claim>(`/api/claims/${claimId}`).then(setClaim, () => {
       setFailed(true);
     });
-  }, [claimId]);
+  }, [claimId, refresh]);
+
+  // The agent keeps adding steps and paying after the decision is recorded,
+  // so the page polls for as long as it is open.
+  // ponytail: polling, switch to server-sent events if handlers open many claims.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setRefresh((count) => count + 1);
+    }, 2000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, []);
 
   const policyId = claim?.policy_id;
   useEffect(() => {
     if (policyId)
-      void getJson<Policy>(`/api/policies/${policyId}`).then(setPolicy);
+      void getJson<Policy>(`/api/policies/${policyId}`).then(setPolicy, () => {
+        setPolicy(null);
+      });
   }, [policyId]);
 
   if (failed) return <p>Claim {claimId} could not be loaded.</p>;
@@ -49,6 +65,26 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
         <blockquote>{claim.story}</blockquote>
       </section>
       {claim.decision && <DecisionPanel decision={claim.decision} />}
+      {claim.status === "waiting_for_signoff" && claim.decision && (
+        <SignOff
+          claimId={claim.claim_id}
+          payout={claim.decision.payout}
+          onSignedOff={() => {
+            setRefresh((count) => count + 1);
+          }}
+        />
+      )}
+      {(claim.steps.length > 0 || claim.status === "in_progress") && (
+        <section className="panel">
+          <h3>What the agent did</h3>
+          {claim.status === "in_progress" && <p>The agent is working.</p>}
+          <ol className="steps">
+            {claim.steps.map((step) => (
+              <li key={`${step.at} ${step.text}`}>{step.text}</li>
+            ))}
+          </ol>
+        </section>
+      )}
       <div className="columns">
         <section className="panel">
           <h3>Items</h3>

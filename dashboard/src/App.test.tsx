@@ -1,7 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { Claim, ClaimSummary, Policy } from "./api";
+import type { Claim, ClaimSummary, Decision, Policy } from "./api";
 
 const summary: ClaimSummary = {
   claim_id: "CLM-1001",
@@ -13,6 +13,18 @@ const summary: ClaimSummary = {
   decision: "approve",
   payout: 420,
   paid_amount: 420,
+};
+
+const decision: Decision = {
+  decision: "approve",
+  payout: 420,
+  reason: "Covered by trip delay.",
+  policy_section: "3. Trip Delay",
+  decided_at: "2026-12-03T10:00:00+00:00",
+  signed_off_by: null,
+  signed_off_at: null,
+  paid_amount: 420,
+  paid_at: "2026-12-03T10:00:00+00:00",
 };
 
 export const claim: Claim = {
@@ -33,17 +45,7 @@ export const claim: Claim = {
     { name: "Hotel receipt", type: "receipt", content: "One night." },
   ],
   status: "decided",
-  decision: {
-    decision: "approve",
-    payout: 420,
-    reason: "Covered by trip delay.",
-    policy_section: "3. Trip Delay",
-    decided_at: "2026-12-03T10:00:00+00:00",
-    signed_off_by: null,
-    signed_off_at: null,
-    paid_amount: 420,
-    paid_at: "2026-12-03T10:00:00+00:00",
-  },
+  decision,
   steps: [],
 };
 
@@ -118,4 +120,105 @@ it("opens a claim when the hash changes", async () => {
   expect(
     await screen.findByText("Claim CLM-1001 could not be loaded."),
   ).toBeDefined();
+});
+
+const waiting: Claim = {
+  ...claim,
+  status: "waiting_for_signoff",
+  decision: {
+    ...decision,
+    payout: 1250,
+    paid_amount: null,
+    paid_at: null,
+  },
+};
+
+const handlers = [
+  {
+    handler_id: "HND-01",
+    name: "Dana Whitfield",
+    role: "Senior",
+    can_approve_over_limit: true,
+  },
+  {
+    handler_id: "HND-02",
+    name: "Marcus Oyelaran",
+    role: "Handler",
+    can_approve_over_limit: true,
+  },
+];
+
+it("signs off an approval over the limit", async () => {
+  const routes: Record<string, unknown> = {
+    "/api/claims/CLM-1001": waiting,
+    "/api/handlers": handlers,
+    "/api/claims/CLM-1001/sign-off": { status: "paid" },
+  };
+  const fetchMock = stubApi(routes);
+  window.location.hash = "#/claims/CLM-1001";
+  render(<App />);
+  expect(
+    await screen.findByText("Waiting for sign-off", { selector: "h3" }),
+  ).toBeDefined();
+  fireEvent.change(await screen.findByRole("combobox"), {
+    target: { value: "HND-02" },
+  });
+  routes["/api/claims/CLM-1001"] = {
+    ...claim,
+    decision: {
+      ...decision,
+      payout: 1250,
+      paid_amount: 1250,
+      signed_off_by: "HND-02",
+    },
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Sign off" }));
+  expect(await screen.findByText(/Signed off by HND-02/)).toBeDefined();
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/claims/CLM-1001/sign-off",
+    expect.objectContaining({ body: JSON.stringify({ handler_id: "HND-02" }) }),
+  );
+});
+
+it("says when a sign-off is refused", async () => {
+  stubApi({ "/api/claims/CLM-1001": waiting, "/api/handlers": handlers });
+  window.location.hash = "#/claims/CLM-1001";
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Sign off" }));
+  expect(await screen.findByRole("alert")).toBeDefined();
+});
+
+it("shows the agent's steps as they arrive", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const routes: Record<string, unknown> = {
+    "/api/claims/CLM-1001": {
+      ...claim,
+      status: "in_progress",
+      decision: null,
+      steps: [{ at: "1", text: "get_claim(claim_id=CLM-1001)" }],
+    },
+  };
+  stubApi(routes);
+  window.location.hash = "#/claims/CLM-1001";
+  render(<App />);
+  expect(await screen.findByText("The agent is working.")).toBeDefined();
+  routes["/api/claims/CLM-1001"] = {
+    ...claim,
+    steps: [
+      { at: "1", text: "get_claim(claim_id=CLM-1001)" },
+      { at: "2", text: "get_policy(policy_id=POL-2001)" },
+    ],
+  };
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(
+    await screen.findByText("get_policy(policy_id=POL-2001)"),
+  ).toBeDefined();
+  vi.useRealTimers();
+});
+
+it("shows the instructions", async () => {
+  stubApi({ "/api/instructions": { text: "You are a claims handler." } });
+  window.location.hash = "#/instructions";
+  render(<App />);
+  expect(await screen.findByText("You are a claims handler.")).toBeDefined();
 });

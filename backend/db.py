@@ -35,7 +35,10 @@ def load(name: str) -> Any:
 
 def connect() -> sqlite3.Connection:
     """Open the database named in UNDERCOVER_DB, or undercover.db by default."""
-    conn = sqlite3.connect(os.getenv("UNDERCOVER_DB", "undercover.db"))
+    # FastAPI may open and close a request's connection on different threads.
+    conn = sqlite3.connect(
+        os.getenv("UNDERCOVER_DB", "undercover.db"), check_same_thread=False
+    )
     conn.row_factory = sqlite3.Row
     return conn
 

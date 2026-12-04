@@ -28,7 +28,7 @@ The seed data marks every claim `open`, which the backend loads as `waiting`.
 - **SQLite through the standard library's `sqlite3`**, no ORM. The pilot has six small tables and the queries are simple. The database file path comes from `UNDERCOVER_DB`, default `undercover.db` at the repo root (already in `.gitignore`). The backend seeds it from `data/` on startup when it is empty, and always when `UNDERCOVER_RESET=1`.
 - **Steps are posted by the agent's runner, not by the model.** `run()` streams the agent's updates and posts one step per tool call and per final reply. The model can't forget to report what it did.
 - **No router library on the dashboard.** Three views (queue, claim, instructions) switch on the URL hash, such as `#/claims/CLM-1001`. Links work and Playwright can open a claim directly.
-- **Live steps by polling.** The claim page refetches every 2 seconds while the claim is `in_progress`. That's enough for a pilot; server-sent events can come later.
+- **Live steps by polling.** The claim page refetches every 2 seconds while it is open. (Changed during the build: the agent still adds steps and pays after the claim turns `decided`, so polling only while `in_progress` left the page stale.) That's enough for a pilot; server-sent events can come later.
 - **Sign-off picks a handler from a list,** because the spec says no sign-in. The backend checks the handler exists and `can_approve_over_limit`.
 - **End-to-end tests get their own database and ports** (backend 8100, dashboard 5174, `UNDERCOVER_RESET=1`), so they never touch the database you use with `npm run dev`. The dashboard's Vite proxy reads the backend address from `BACKEND_URL`, default `http://127.0.0.1:8000`.
 
@@ -121,7 +121,7 @@ Success criteria:
 
 The rest of what the team needs to see.
 
-- The claim view polls every 2 seconds while the claim is `in_progress` and lists its steps as they arrive.
+- The claim view polls every 2 seconds while it is open and lists the steps as they arrive.
 - A claim waiting for sign-off shows the approved payout, a handler list and a Sign off button.
 - An Instructions view shows the agent's instructions, read only.
 - `playwright.config.ts` and `dashboard/vite.config.ts` set up the separate end-to-end backend described above.
@@ -129,9 +129,9 @@ The rest of what the team needs to see.
 
 Success criteria:
 
-- [ ] vitest tests cover the steps list, sign-off and the instructions view
-- [ ] `npm run e2e` passes, and running it twice in a row also passes, which shows the database resets
-- [ ] With the Playwright MCP server: start `uv run -m agent CLM-1001` and watch steps appear on the claim page while it works, then open Instructions and find the text from `backend/instructions.md`
+- [x] vitest tests cover the steps list, sign-off and the instructions view
+- [x] `npm run e2e` passes, and running it twice in a row also passes, which shows the database resets
+- [x] With the Playwright MCP server: start `uv run -m agent CLM-1001` and watch steps appear on the claim page while it works, then open Instructions and find the text from `backend/instructions.md`
 
 ## Phase 6: Work the queue and check against the handlers
 

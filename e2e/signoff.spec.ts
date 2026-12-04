@@ -1,0 +1,37 @@
+import { expect, test } from "@playwright/test";
+import { E2E_BACKEND } from "../playwright.config";
+
+test("a handler signs off an approval over the limit", async ({
+  page,
+  request,
+}) => {
+  const claim = `${E2E_BACKEND}/api/claims/CLM-1002`;
+  await request.post(`${claim}/start`);
+  await request.post(`${claim}/decision`, {
+    data: {
+      decision: "approve",
+      payout: 1150,
+      reason: "The suitcase is covered.",
+      policy_section: "5. Baggage and Personal Effects",
+    },
+  });
+  expect(
+    (
+      await request.post(`${claim}/payment`, { data: { amount: 1150 } })
+    ).status(),
+  ).toBe(403);
+
+  await page.goto("/#/claims/CLM-1002");
+  await expect(page.getByText("Waiting for sign-off").first()).toBeVisible();
+  await page.getByRole("button", { name: "Sign off" }).click();
+  await expect(page.getByText("Paid $1,150.00.")).toBeVisible();
+  await expect(page.getByText("Signed off by HND-01.")).toBeVisible();
+});
+
+test("the instructions are shown read only", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Instructions" }).click();
+  await expect(
+    page.getByText("You are a claims handler at UnderCover"),
+  ).toBeVisible();
+});

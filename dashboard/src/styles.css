@@ -198,3 +198,14 @@ td.mono {
 th.number {
   font-family: inherit;
 }
+
+nav {
+  margin-left: auto;
+  display: flex;
+  gap: 1.25rem;
+}
+
+nav a {
+  color: var(--ink);
+  font-weight: 600;
+}
