@@ -113,9 +113,9 @@ The handlers' screens, in UnderCover's brand.
 
 Success criteria:
 
-- [ ] vitest tests render the queue and a claim from stubbed `fetch` responses
-- [ ] In the browser with the Playwright MCP server, with `npm run dev`: the queue shows 25 claims and their statuses, and clicking `CLM-1001` opens it with its story and documents, in both light and dark mode
-- [ ] `npm run check:ts` passes with coverage of 80% or more
+- [x] vitest tests render the queue and a claim from stubbed `fetch` responses
+- [x] In the browser with the Playwright MCP server, with `npm run dev`: the queue shows 25 claims and their statuses, and clicking `CLM-1001` opens it with its story and documents, in both light and dark mode
+- [x] `npm run check:ts` passes with coverage of 80% or more
 
 ## Phase 5: Live steps, sign-off and instructions
 

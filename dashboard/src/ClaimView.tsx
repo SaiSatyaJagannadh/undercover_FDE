@@ -1,0 +1,124 @@
+import { useEffect, useState } from "react";
+import {
+  getJson,
+  label,
+  money,
+  type Claim,
+  type Decision,
+  type Policy,
+} from "./api";
+import { StatusLabel } from "./StatusLabel";
+
+export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
+  const [claim, setClaim] = useState<Claim | null>(null);
+  const [policy, setPolicy] = useState<Policy | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    void getJson<Claim>(`/api/claims/${claimId}`).then(setClaim, () => {
+      setFailed(true);
+    });
+  }, [claimId]);
+
+  const policyId = claim?.policy_id;
+  useEffect(() => {
+    if (policyId)
+      void getJson<Policy>(`/api/policies/${policyId}`).then(setPolicy);
+  }, [policyId]);
+
+  if (failed) return <p>Claim {claimId} could not be loaded.</p>;
+  if (!claim) return <p>Loading {claimId}</p>;
+
+  return (
+    <>
+      <p>
+        <a href="#/">Back to the queue</a>
+      </p>
+      <section className="panel">
+        <div className="title-row">
+          <h2>
+            <span className="mono">{claim.claim_id}</span> {claim.summary}
+          </h2>
+          <StatusLabel status={claim.status} />
+        </div>
+        <p className="facts">
+          {label(claim.claim_type)} in {claim.incident_location} on{" "}
+          {claim.incident_date}, submitted {claim.submitted_on}. Claimed{" "}
+          <span className="mono">{money(claim.amount_claimed)}</span>.
+        </p>
+        <blockquote>{claim.story}</blockquote>
+      </section>
+      {claim.decision && <DecisionPanel decision={claim.decision} />}
+      <div className="columns">
+        <section className="panel">
+          <h3>Items</h3>
+          <ul>
+            {claim.items.map((item) => (
+              <li key={item.description}>
+                {item.description}{" "}
+                <span className="mono">{money(item.amount)}</span>
+              </li>
+            ))}
+          </ul>
+          <h3>Documents</h3>
+          {claim.documents.map((document) => (
+            <details key={document.name}>
+              <summary>{document.name}</summary>
+              <p>{document.content}</p>
+            </details>
+          ))}
+        </section>
+        {policy && <PolicyPanel policy={policy} />}
+      </div>
+    </>
+  );
+}
+
+function DecisionPanel({ decision }: Readonly<{ decision: Decision }>) {
+  return (
+    <section className="panel">
+      <h3>
+        Decision: {label(decision.decision)}{" "}
+        <span className="mono">{money(decision.payout)}</span>
+      </h3>
+      <p>{decision.reason}</p>
+      <p className="facts">
+        Policy section: {decision.policy_section}.{" "}
+        {decision.paid_amount === null
+          ? "Not paid."
+          : `Paid ${money(decision.paid_amount)}.`}
+        {decision.signed_off_by && ` Signed off by ${decision.signed_off_by}.`}
+      </p>
+    </section>
+  );
+}
+
+function PolicyPanel({ policy }: Readonly<{ policy: Policy }>) {
+  return (
+    <section className="panel">
+      <h3>
+        Policy <span className="mono">{policy.policy_id}</span>
+      </h3>
+      <dl>
+        <dt>Plan</dt>
+        <dd>{label(policy.plan)}</dd>
+        <dt>Add-ons</dt>
+        <dd>
+          {policy.add_ons.length
+            ? policy.add_ons.map(label).join(", ")
+            : "None"}
+        </dd>
+        <dt>Bought</dt>
+        <dd>{policy.purchased_on}</dd>
+        <dt>Trip</dt>
+        <dd>
+          {policy.trip.destination}, {policy.trip.departs_on} to{" "}
+          {policy.trip.returns_on}, costing{" "}
+          <span className="mono">{money(policy.trip.trip_cost)}</span>
+        </dd>
+        <dt>Travelers</dt>
+        <dd>{policy.travelers.join(", ")}</dd>
+      </dl>
+    </section>
+  );
+}

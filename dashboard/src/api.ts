@@ -1,0 +1,86 @@
+export type Status =
+  "waiting" | "in_progress" | "waiting_for_signoff" | "decided";
+
+export interface ClaimSummary {
+  claim_id: string;
+  summary: string;
+  claim_type: string;
+  amount_claimed: number;
+  submitted_on: string;
+  status: Status;
+  decision: string | null;
+  payout: number | null;
+  paid_amount: number | null;
+}
+
+export interface Decision {
+  decision: string;
+  payout: number;
+  reason: string;
+  policy_section: string;
+  decided_at: string;
+  signed_off_by: string | null;
+  signed_off_at: string | null;
+  paid_amount: number | null;
+  paid_at: string | null;
+}
+
+export interface Step {
+  at: string;
+  text: string;
+}
+
+export interface Claim {
+  claim_id: string;
+  policy_id: string;
+  customer_id: string;
+  claim_type: string;
+  submitted_on: string;
+  incident_date: string;
+  incident_location: string;
+  summary: string;
+  story: string;
+  items: { description: string; category: string; amount: number }[];
+  amount_claimed: number;
+  documents: { name: string; type: string; content: string }[];
+  status: Status;
+  decision: Decision | null;
+  steps: Step[];
+}
+
+export interface Policy {
+  policy_id: string;
+  plan: string;
+  add_ons: string[];
+  purchased_on: string;
+  trip: {
+    destination: string;
+    departs_on: string;
+    returns_on: string;
+    trip_cost: number;
+  };
+  travelers: string[];
+}
+
+export async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok)
+    throw new Error(`${url} returned ${String(response.status)}`);
+  return (await response.json()) as T;
+}
+
+export function money(amount: number): string {
+  return amount.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+export function label(text: string): string {
+  const words = text.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export const STATUS_LABELS: Record<Status, string> = {
+  waiting: "Waiting",
+  in_progress: "In progress",
+  waiting_for_signoff: "Waiting for sign-off",
+  decided: "Decided",
+};

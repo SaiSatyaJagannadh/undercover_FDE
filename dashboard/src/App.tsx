@@ -1,19 +1,35 @@
 import { useEffect, useState } from "react";
+import { ClaimView } from "./ClaimView";
+import { Queue } from "./Queue";
+import "./styles.css";
+
+function useHash() {
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const update = () => {
+      setHash(window.location.hash);
+    };
+    window.addEventListener("hashchange", update);
+    return () => {
+      window.removeEventListener("hashchange", update);
+    };
+  }, []);
+  return hash;
+}
 
 export function App() {
-  const [status, setStatus] = useState("checking");
-
-  useEffect(() => {
-    void fetch("/api/health")
-      .then((response) => (response.ok ? "up" : "down"))
-      .catch(() => "down")
-      .then(setStatus);
-  }, []);
+  const hash = useHash();
+  const claimId = /^#\/claims\/(.+)$/.exec(hash)?.[1];
 
   return (
-    <main>
-      <h1>UnderCover</h1>
-      <p>Backend: {status}</p>
-    </main>
+    <>
+      <header>
+        <h1>
+          <a href="#/">UnderCover</a>
+        </h1>
+        <span className="tagline">Claims</span>
+      </header>
+      <main>{claimId ? <ClaimView claimId={claimId} /> : <Queue />}</main>
+    </>
   );
 }
