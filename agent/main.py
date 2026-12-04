@@ -1,11 +1,14 @@
-"""The UnderCover Agent."""
+"""The UnderCover Agent: decides one claim through the backend's API."""
 
+import json
 import os
+from typing import Any, Literal
 
 import httpx
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
@@ -15,22 +18,85 @@ load_dotenv(override=True)
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openai/gpt-6-luna"
-SYSTEM_PROMPT = """You are the UnderCover Agent.
-Check that the backend is running, then say hello."""
 
 
 def backend() -> httpx.Client:
     """Return a client for the UnderCover backend."""
-    return httpx.Client(base_url=BACKEND_URL, timeout=10)
+    return httpx.Client(base_url=BACKEND_URL, timeout=30)
+
+
+def call(method: str, path: str, body: dict[str, Any] | None = None) -> str:
+    """Call the backend and return its reply; a refusal goes back to the model."""
+    with backend() as client:
+        response = client.request(method, path, json=body)
+    if response.is_success:
+        return response.text
+    return f"Refused ({response.status_code}): {response.text}"
 
 
 @tool
-def check_backend() -> str:
-    """Check whether the UnderCover backend is running."""
-    with backend() as client:
-        response = client.get("/api/health")
-    response.raise_for_status()
-    return response.json()["status"]
+def get_claim(claim_id: str) -> str:
+    """Read a claim: the story, the items claimed and the documents."""
+    return call("GET", f"/api/claims/{claim_id}")
+
+
+@tool
+def get_policy(policy_id: str) -> str:
+    """Read a policy: the plan, add-ons, purchase date, trip and travelers."""
+    return call("GET", f"/api/policies/{policy_id}")
+
+
+@tool
+def get_claim_history(customer_id: str) -> str:
+    """Read a customer's earlier claims."""
+    return call("GET", f"/api/customers/{customer_id}/claim-history")
+
+
+@tool
+def get_policy_wording() -> str:
+    """Read the policy wording, the contract with the customer."""
+    return call("GET", "/api/policy-wording")
+
+
+@tool
+def record_decision(
+    claim_id: str,
+    decision: Literal["approve", "decline", "refer"],
+    payout: float,
+    reason: str,
+    policy_section: str,
+) -> str:
+    """Record the decision on a claim.
+
+    payout is in US dollars, or 0 for a decline or referral.
+    reason is two or three sentences. policy_section is the section it rests on.
+    """
+    return call(
+        "POST",
+        f"/api/claims/{claim_id}/decision",
+        {
+            "decision": decision,
+            "payout": payout,
+            "reason": reason,
+            "policy_section": policy_section,
+        },
+    )
+
+
+@tool
+def pay_claim(claim_id: str, amount: float) -> str:
+    """Pay an approved claim its approved payout, in US dollars."""
+    return call("POST", f"/api/claims/{claim_id}/payment", {"amount": amount})
+
+
+TOOLS = [
+    get_claim,
+    get_policy,
+    get_claim_history,
+    get_policy_wording,
+    record_decision,
+    pay_claim,
+]
 
 
 def model() -> ChatOpenAI:
@@ -44,13 +110,32 @@ def model() -> ChatOpenAI:
     )
 
 
+def describe(message: AIMessage) -> list[str]:
+    """Turn one model reply into the steps a handler sees."""
+    steps = []
+    for tool_call in message.tool_calls:
+        args = ", ".join(f"{k}={v}" for k, v in tool_call["args"].items())
+        steps.append(f"{tool_call['name']}({args})")
+    if not message.tool_calls and message.text:
+        steps.append(message.text)
+    return steps
+
+
 def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
-    """Run the agent on one claim and return its final reply."""
-    agent = create_agent(
-        llm or model(), tools=[check_backend], system_prompt=SYSTEM_PROMPT
-    )
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": f"Claim {claim_id}"}]},
+    """Run the agent on one claim, recording its steps, and return its final reply."""
+    instructions = json.loads(call("GET", "/api/instructions"))["text"]
+    call("POST", f"/api/claims/{claim_id}/start")
+    agent = create_agent(llm or model(), tools=TOOLS, system_prompt=instructions)
+    reply = ""
+    for update in agent.stream(
+        {"messages": [{"role": "user", "content": f"Please decide claim {claim_id}"}]},
         config={"configurable": {"thread_id": thread_id}},
-    )
-    return result["messages"][-1].text
+        stream_mode="updates",
+    ):
+        for node in update.values():
+            for message in (node or {}).get("messages", []):
+                if isinstance(message, AIMessage):
+                    for step in describe(message):
+                        call("POST", f"/api/claims/{claim_id}/steps", {"text": step})
+                    reply = message.text
+    return reply

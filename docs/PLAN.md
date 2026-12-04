@@ -98,10 +98,10 @@ The agent decides claims through the API.
 
 Success criteria:
 
-- [ ] Tests with a stub model (no model calls) decide a claim end to end against `TestClient`: the steps are recorded, and an approval is paid or held for sign-off as the rules say
-- [ ] A test checks that no file in `agent/` mentions `evals`
-- [ ] With the backend running, `uv run -m agent CLM-1001` decides `CLM-1001` with a real model, prints the decision, payout and reason, and `GET /api/claims/CLM-1001` shows the steps (one real model run, a few cents, or free with `MODEL_NAME=openrouter/free`)
-- [ ] `npm run check:python` passes
+- [x] Tests with a stub model (no model calls) decide a claim end to end against `TestClient`: the steps are recorded, and an approval is paid or held for sign-off as the rules say
+- [x] A test checks that no file in `agent/` mentions `evals`
+- [x] With the backend running, `uv run -m agent CLM-1001` decides `CLM-1001` with a real model, prints the decision, payout and reason, and `GET /api/claims/CLM-1001` shows the steps (one real model run, a few cents, or free with `MODEL_NAME=openrouter/free`)
+- [x] `npm run check:python` passes
 
 ## Phase 4: The dashboard queue and claim view
 
