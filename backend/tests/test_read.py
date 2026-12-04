@@ -1,0 +1,90 @@
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import db
+from backend.main import app
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as client:
+        yield client
+
+
+def test_queue(client):
+    claims = client.get("/api/claims").json()
+    assert len(claims) == 25
+    assert claims[0]["claim_id"] == "CLM-1001"
+    assert {claim["status"] for claim in claims} == {"waiting"}
+
+
+def test_claim(client):
+    claim = client.get("/api/claims/CLM-1001").json()
+    assert claim["policy_id"] == "POL-2001"
+    assert claim["status"] == "waiting"
+    assert claim["decision"] is None
+    assert claim["steps"] == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/claims/CLM-9999",
+        "/api/policies/POL-9999",
+        "/api/customers/CUS-9999/claim-history",
+    ],
+)
+def test_not_found(client, path):
+    assert client.get(path).status_code == 404
+
+
+def test_policy(client):
+    assert client.get("/api/policies/POL-2001").json()["plan"] == "premium"
+
+
+def test_claim_history_has_no_contact_details(client):
+    response = client.get("/api/customers/CUS-3001/claim-history")
+    assert [c["claim_id"] for c in response.json()] == ["CLM-0412"]
+    assert "@" not in response.text
+    assert "555" not in response.text
+
+
+def test_documents(client):
+    assert (
+        "How we work out your payment"
+        in client.get("/api/policy-wording").json()["text"]
+    )
+    assert "record_decision" in client.get("/api/instructions").json()["text"]
+    assert len(client.get("/api/handlers").json()) == 3
+
+
+def test_no_route_serves_the_evals(client):
+    handler_reasons = [d["reason"] for d in db.load("evals/decisions.json")]
+    served = " ".join(
+        client.get(path).text
+        for path in [
+            "/api/claims",
+            "/api/claims/CLM-1001",
+            "/api/policy-wording",
+            "/api/instructions",
+        ]
+    )
+    assert not any(reason in served for reason in handler_reasons)
+    assert "evals" not in client.get("/openapi.json").text
+
+
+def test_every_route_is_described(client):
+    for path in client.get("/openapi.json").json()["paths"].values():
+        for operation in path.values():
+            assert operation["operationId"]
+            assert operation["description"]
+
+
+def test_reset(client, monkeypatch):
+    client.post("/api/claims/CLM-1001/start")
+    monkeypatch.setenv("UNDERCOVER_RESET", "1")
+    db.init()
+    assert os.environ["UNDERCOVER_DB"].endswith("test.db")
+    assert client.get("/api/claims/CLM-1001").json()["status"] == "waiting"

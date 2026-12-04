@@ -65,12 +65,12 @@ Load UnderCover's records into SQLite and serve them read only.
 
 Success criteria:
 
-- [ ] `uv run pytest backend --no-cov` passes, with tests for each route, the 404s and the seed (25 claims, all `waiting`)
-- [ ] A test checks that no route's response contains anything from `data/evals/`
-- [ ] With `npm run dev:backend` running, `curl localhost:8000/api/claims` returns 25 claims, `CLM-1001` first, all `waiting`
-- [ ] `curl localhost:8000/api/customers/CUS-3001/claim-history` returns `CLM-0412` and no email or phone
-- [ ] `curl localhost:8000/openapi.json` shows an `operation_id` and docstring on every route
-- [ ] `npm run check:python` passes
+- [x] `uv run pytest backend --no-cov` passes, with tests for each route, the 404s and the seed (25 claims, all `waiting`)
+- [x] A test checks that no route's response contains anything from `data/evals/`
+- [x] With `npm run dev:backend` running, `curl localhost:8000/api/claims` returns 25 claims, `CLM-1001` first, all `waiting`
+- [x] `curl localhost:8000/api/customers/CUS-3001/claim-history` returns `CLM-0412` and no email or phone
+- [x] `curl localhost:8000/openapi.json` shows an `operation_id` and docstring on every route
+- [x] `npm run check:python` passes
 
 ## Phase 2: Decisions, payments and sign-off
 
