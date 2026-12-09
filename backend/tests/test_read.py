@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -51,13 +52,43 @@ def test_claim_history_has_no_contact_details(client):
     assert "555" not in response.text
 
 
-def test_documents(client):
-    assert (
-        "How we work out your payment"
-        in client.get("/api/policy-wording").json()["text"]
-    )
-    assert "record_decision" in client.get("/api/instructions").json()["text"]
+def test_contents(client):
+    wording, manual = client.get("/api/documents").json()
+    assert wording["document"] == "policy_wording"
+    assert len(wording["sections"]) == 12
+    assert wording["sections"][9] == "10. How we work out your payment"
+    assert manual["document"] == "claims_manual"
+    assert len(manual["sections"]) == 14
+
+
+def test_one_section(client):
+    text = client.get("/api/documents/claims_manual/sections/7").json()["text"]
+    assert text.startswith("## 7. Interpretation notes")
+    assert "Wild animals" in text
+    assert "## 8." not in text
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/documents/claims_manual/sections/99",
+        "/api/documents/evals/sections/1",
+    ],
+)
+def test_unknown_section(client, path):
+    assert client.get(path).status_code == 404
+
+
+def test_instructions_and_handlers(client):
+    instructions = client.get("/api/instructions").json()
+    assert "record_decision" in instructions["claim"]
+    assert "work_claim" in instructions["queue"]
     assert len(client.get("/api/handlers").json()) == 3
+
+
+def test_instructions_never_mention_the_evals():
+    for path in Path("backend/instructions").glob("*.md"):
+        assert "evals" not in path.read_text(encoding="utf-8"), path
 
 
 def test_no_route_serves_the_evals(client):
@@ -67,7 +98,8 @@ def test_no_route_serves_the_evals(client):
         for path in [
             "/api/claims",
             "/api/claims/CLM-1001",
-            "/api/policy-wording",
+            "/api/documents",
+            "/api/documents/claims_manual/sections/9",
             "/api/instructions",
         ]
     )

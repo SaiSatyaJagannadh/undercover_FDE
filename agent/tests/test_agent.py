@@ -29,7 +29,7 @@ def script(payout, decision="approve"):
         tool_call("get_claim", {"claim_id": "CLM-1001"}, "1"),
         tool_call("get_policy", {"policy_id": "POL-2001"}, "2"),
         tool_call("get_claim_history", {"customer_id": "CUS-3001"}, "3"),
-        tool_call("get_policy_wording", {}, "4"),
+        tool_call("read_section", {"document": "claims_manual", "number": 7}, "4"),
         tool_call(
             "record_decision",
             {

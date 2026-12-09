@@ -217,8 +217,14 @@ it("shows the agent's steps as they arrive", async () => {
 });
 
 it("shows the instructions", async () => {
-  stubApi({ "/api/instructions": { text: "You are a claims handler." } });
+  stubApi({
+    "/api/instructions": {
+      queue: "You run the queue.",
+      claim: "You are a claims handler.",
+    },
+  });
   window.location.hash = "#/instructions";
   render(<App />);
-  expect(await screen.findByText("You are a claims handler.")).toBeDefined();
+  expect(await screen.findByText("You run the queue.")).toBeDefined();
+  expect(screen.getByText("You are a claims handler.")).toBeDefined();
 });

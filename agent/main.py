@@ -53,9 +53,17 @@ def get_claim_history(customer_id: str) -> str:
 
 
 @tool
-def get_policy_wording() -> str:
-    """Read the policy wording, the contract with the customer."""
-    return call("GET", "/api/policy-wording")
+def list_documents() -> str:
+    """List the sections of the policy wording and the claims manual."""
+    return call("GET", "/api/documents")
+
+
+@tool
+def read_section(
+    document: Literal["policy_wording", "claims_manual"], number: int
+) -> str:
+    """Read one numbered section of the policy wording or the claims manual."""
+    return call("GET", f"/api/documents/{document}/sections/{number}")
 
 
 @tool
@@ -93,7 +101,8 @@ TOOLS = [
     get_claim,
     get_policy,
     get_claim_history,
-    get_policy_wording,
+    list_documents,
+    read_section,
     record_decision,
     pay_claim,
 ]
@@ -123,7 +132,7 @@ def describe(message: AIMessage) -> list[str]:
 
 def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
     """Run the agent on one claim, recording its steps, and return its final reply."""
-    instructions = json.loads(call("GET", "/api/instructions"))["text"]
+    instructions = json.loads(call("GET", "/api/instructions"))["claim"]
     call("POST", f"/api/claims/{claim_id}/start")
     agent = create_agent(llm or model(), tools=TOOLS, system_prompt=instructions)
     reply = ""

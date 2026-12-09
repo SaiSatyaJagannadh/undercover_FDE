@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import { getJson } from "./api";
 
+interface AgentInstructions {
+  queue: string;
+  claim: string;
+}
+
 export function Instructions() {
-  const [text, setText] = useState<string | null>(null);
+  const [text, setText] = useState<AgentInstructions | null>(null);
 
   useEffect(() => {
-    void getJson<{ text: string }>("/api/instructions").then((body) => {
-      setText(body.text);
-    });
+    void getJson<AgentInstructions>("/api/instructions").then(setText);
   }, []);
 
   return (
@@ -17,7 +20,12 @@ export function Instructions() {
       {text === null ? (
         <p>Loading the instructions</p>
       ) : (
-        <pre className="instructions">{text}</pre>
+        <>
+          <h3>Running the queue</h3>
+          <pre className="instructions">{text.queue}</pre>
+          <h3>Working a claim</h3>
+          <pre className="instructions">{text.claim}</pre>
+        </>
       )}
     </section>
   );

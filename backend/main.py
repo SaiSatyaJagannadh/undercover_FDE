@@ -1,6 +1,7 @@
 """The UnderCover backend."""
 
 import json
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
@@ -13,7 +14,11 @@ from pydantic import BaseModel, Field
 
 from backend import db
 
-INSTRUCTIONS = Path(__file__).parent / "instructions.md"
+INSTRUCTIONS = Path(__file__).parent / "instructions"
+DOCUMENTS = {
+    "policy_wording": "the policy wording",
+    "claims_manual": "the claims manual",
+}
 APPROVAL_LIMIT: float = db.load("company.json")["payout_approval_limit"]
 
 
@@ -153,16 +158,50 @@ def get_claim_history(customer_id: str, conn: Conn) -> list[dict[str, Any]]:
     return record(conn, "customers", "customer_id", customer_id)["previous_claims"]
 
 
-@app.get("/api/policy-wording", operation_id="get_policy_wording")
-def get_policy_wording() -> dict[str, str]:
-    """Get the policy wording, the contract with the customer, as Markdown."""
-    return {"text": (db.DATA / "policy_wording.md").read_text(encoding="utf-8")}
+def sections(document: str) -> dict[str, str]:
+    """Split a document into its numbered sections, keyed by number."""
+    if document not in DOCUMENTS:
+        raise HTTPException(404, f"There is no document {document}")
+    text = (db.DATA / f"{document}.md").read_text(encoding="utf-8")
+    parts = re.split(r"^(?=## \d+\. )", text, flags=re.MULTILINE)[1:]
+    return {part.split(".")[0].removeprefix("## "): part.strip() for part in parts}
+
+
+@app.get("/api/documents", operation_id="list_documents")
+def list_documents() -> list[dict[str, Any]]:
+    """List the policy wording and the claims manual with their section headings."""
+    return [
+        {
+            "document": document,
+            "title": title,
+            "sections": [
+                text.splitlines()[0].removeprefix("## ")
+                for text in sections(document).values()
+            ],
+        }
+        for document, title in DOCUMENTS.items()
+    ]
+
+
+@app.get(
+    "/api/documents/{document}/sections/{number}",
+    operation_id="get_document_section",
+)
+def get_document_section(document: str, number: str) -> dict[str, str]:
+    """Get one numbered section of the policy wording or the claims manual."""
+    found = sections(document).get(number)
+    if found is None:
+        raise HTTPException(404, f"There is no section {number} in {document}")
+    return {"text": found}
 
 
 @app.get("/api/instructions", operation_id="get_instructions")
 def get_instructions() -> dict[str, str]:
-    """Get the UnderCover Agent's instructions, as Markdown."""
-    return {"text": INSTRUCTIONS.read_text(encoding="utf-8")}
+    """Get the agent's instructions for running the queue and for working a claim."""
+    return {
+        name: (INSTRUCTIONS / f"{name}.md").read_text(encoding="utf-8")
+        for name in ("queue", "claim")
+    }
 
 
 @app.get("/api/handlers", operation_id="list_handlers")
