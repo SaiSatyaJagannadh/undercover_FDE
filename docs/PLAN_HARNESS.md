@@ -101,8 +101,8 @@ Success criteria:
 
 Success criteria:
 
-- [ ] Stub-model tests: the to-do list is stored on the run; a cap of 2 works two claims and leaves the rest `waiting`; a claim that fails does not stop the run, goes back in the queue and is worked again after the check for missed claims; a claim that fails twice is `needs_handler` and the run still finishes; the summary is stored
-- [ ] `npm run check:python` passes
+- [x] Stub-model tests: the to-do list is stored on the run; a cap of 2 works two claims and leaves the rest `waiting`; a claim that fails does not stop the run, goes back in the queue and is worked again after the check for missed claims; a claim that fails twice is `needs_handler` and the run still finishes; the summary is stored
+- [x] `npm run check:python` passes
 
 ## Phase 5: The dashboard
 
