@@ -45,6 +45,14 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
   if (failed) return <p>Claim {claimId} could not be loaded.</p>;
   if (!claim) return <p>Loading {claimId}</p>;
 
+  const reads = [
+    ...new Set(
+      claim.steps
+        .map((step) => step.text)
+        .filter((text) => text.startsWith("Read the ")),
+    ),
+  ];
+
   return (
     <>
       <p>
@@ -83,6 +91,16 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
               <li key={`${step.at} ${step.text}`}>{step.text}</li>
             ))}
           </ol>
+        </section>
+      )}
+      {reads.length > 0 && (
+        <section className="panel">
+          <h3>What the agent read</h3>
+          <ul>
+            {reads.map((read) => (
+              <li key={read}>{read.replace("Read ", "")}</li>
+            ))}
+          </ul>
         </section>
       )}
       <div className="columns">

@@ -113,8 +113,8 @@ Success criteria:
 
 Success criteria:
 
-- [ ] vitest tests: the to-do list with its statuses and summary, no list when there is no run, the new status label, the read panel, both instructions
-- [ ] `npm run check:ts` and `npm run e2e` pass
+- [x] vitest tests: the to-do list with its statuses and summary, no list when there is no run, the new status label, the read panel, both instructions
+- [x] `npm run check:ts` and `npm run e2e` pass
 
 ## Phase 6: A live run, and the documents
 

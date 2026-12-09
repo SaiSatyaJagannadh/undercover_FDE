@@ -124,6 +124,24 @@ tbody tr:nth-child(odd) {
   background: var(--sea-green);
 }
 
+.status-needs_handler {
+  background: var(--raspberry);
+  color: #ffffff;
+}
+
+ol.todos {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+ol.todos li {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+}
+
 .title-row {
   display: flex;
   justify-content: space-between;

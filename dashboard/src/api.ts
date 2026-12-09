@@ -1,5 +1,9 @@
 export type Status =
-  "waiting" | "in_progress" | "waiting_for_signoff" | "decided";
+  | "waiting"
+  | "in_progress"
+  | "waiting_for_signoff"
+  | "decided"
+  | "needs_handler";
 
 export interface ClaimSummary {
   claim_id: string;
@@ -83,7 +87,26 @@ export const STATUS_LABELS: Record<Status, string> = {
   in_progress: "In progress",
   waiting_for_signoff: "Waiting for sign-off",
   decided: "Decided",
+  needs_handler: "Left for a handler",
 };
+
+export type TodoStatus =
+  "pending" | "in_progress" | "completed" | "left_for_handler";
+
+export interface Todo {
+  claim_id: string;
+  text: string;
+  status: TodoStatus;
+}
+
+export interface Run {
+  run_id: number;
+  cap: number;
+  started_at: string;
+  finished_at: string | null;
+  summary: string | null;
+  todos: Todo[];
+}
 
 export interface Handler {
   handler_id: string;

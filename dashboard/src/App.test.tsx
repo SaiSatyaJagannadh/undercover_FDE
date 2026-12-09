@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { Claim, ClaimSummary, Decision, Policy } from "./api";
+import type { Claim, ClaimSummary, Decision, Policy, Run } from "./api";
 
 const summary: ClaimSummary = {
   claim_id: "CLM-1001",
@@ -227,4 +227,86 @@ it("shows the instructions", async () => {
   render(<App />);
   expect(await screen.findByText("You run the queue.")).toBeDefined();
   expect(screen.getByText("You are a claims handler.")).toBeDefined();
+});
+
+const run: Run = {
+  run_id: 1,
+  cap: 5,
+  started_at: "2026-12-08T10:00:00+00:00",
+  finished_at: null,
+  summary: null,
+  todos: [
+    {
+      claim_id: "CLM-1001",
+      text: "Decide the delay claim",
+      status: "completed",
+    },
+    {
+      claim_id: "CLM-1002",
+      text: "Decide the bag claim",
+      status: "in_progress",
+    },
+    {
+      claim_id: "CLM-1003",
+      text: "Decide the medical claim",
+      status: "pending",
+    },
+    {
+      claim_id: "CLM-1004",
+      text: "Decide the late bag claim",
+      status: "left_for_handler",
+    },
+  ],
+};
+
+it("shows the agent's to-do list on the queue", async () => {
+  stubApi({ "/api/claims": [summary], "/api/runs/latest": run });
+  render(<App />);
+  expect(await screen.findByText("Decide the bag claim")).toBeDefined();
+  expect(screen.getByText("Done")).toBeDefined();
+  expect(screen.getByText("To do")).toBeDefined();
+  expect(screen.getAllByText("In progress")).toHaveLength(1);
+  expect(screen.getByText("Left for a handler")).toBeDefined();
+  expect(screen.getByText(/Working: 3 of 4 started/)).toBeDefined();
+});
+
+it("shows a finished run's summary", async () => {
+  stubApi({
+    "/api/claims": [{ ...summary, status: "needs_handler" }],
+    "/api/runs/latest": {
+      ...run,
+      todos: [],
+      finished_at: "2026-12-08T10:05:00+00:00",
+      summary: "Four claims worked.",
+    },
+  });
+  render(<App />);
+  expect(await screen.findByText("Four claims worked.")).toBeDefined();
+  expect(screen.getByText(/Finished/)).toBeDefined();
+  expect(screen.getByText("The agent is planning its work.")).toBeDefined();
+  expect(screen.getByText("Left for a handler")).toBeDefined();
+});
+
+it("shows no to-do list before the first run", async () => {
+  stubApi({ "/api/claims": [summary], "/api/runs/latest": null });
+  render(<App />);
+  await screen.findByText("Flight home canceled");
+  expect(screen.queryByText("The agent's to-do list")).toBeNull();
+});
+
+it("shows the sections the agent read", async () => {
+  stubApi({
+    "/api/claims/CLM-1001": {
+      ...claim,
+      steps: [
+        { at: "1", text: "get_claim(claim_id=CLM-1001)" },
+        { at: "2", text: "Read the claims manual, section 7" },
+        { at: "3", text: "Read the claims manual, section 7" },
+      ],
+    },
+  });
+  window.location.hash = "#/claims/CLM-1001";
+  render(<App />);
+  expect(await screen.findByText("What the agent read")).toBeDefined();
+  expect(screen.getByText("the claims manual, section 7")).toBeDefined();
 });
