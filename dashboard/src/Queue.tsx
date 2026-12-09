@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { getJson, label, money, type ClaimSummary, type Run } from "./api";
+import {
+  duration,
+  getJson,
+  label,
+  money,
+  type ClaimSummary,
+  type Run,
+} from "./api";
+import { Approvals } from "./Approvals";
+import { Overview } from "./Overview";
 import { RunPanel } from "./RunPanel";
 import { StatusLabel } from "./StatusLabel";
 
@@ -33,6 +42,8 @@ export function Queue() {
 
   return (
     <>
+      <Overview claims={claims} run={run} />
+      <Approvals claims={claims} />
       {run && <RunPanel run={run} />}
       <section className="panel">
         <h2>Claims queue</h2>
@@ -46,6 +57,7 @@ export function Queue() {
               <th>Status</th>
               <th>Decision</th>
               <th className="number">Payout</th>
+              <th className="number">Time</th>
             </tr>
           </thead>
           <tbody>
@@ -60,9 +72,19 @@ export function Queue() {
                 <td>
                   <StatusLabel status={claim.status} />
                 </td>
-                <td>{claim.decision ? label(claim.decision) : ""}</td>
+                <td>
+                  {claim.decision && <strong>{label(claim.decision)}</strong>}
+                  {claim.reason && (
+                    <p className="reason" title={claim.reason}>
+                      {claim.reason}
+                    </p>
+                  )}
+                </td>
                 <td className="number">
                   {claim.payout === null ? "" : money(claim.payout)}
+                </td>
+                <td className="number">
+                  <ClaimTime claim={claim} />
                 </td>
               </tr>
             ))}
@@ -71,4 +93,16 @@ export function Queue() {
       </section>
     </>
   );
+}
+
+function ClaimTime({ claim }: Readonly<{ claim: ClaimSummary }>) {
+  if (!claim.started_at) return null;
+  if (claim.status === "in_progress")
+    return (
+      <span className="working-time">
+        working {duration(claim.started_at, null)}
+      </span>
+    );
+  if (!claim.decided_at) return null;
+  return <>{duration(claim.started_at, claim.decided_at)}</>;
 }

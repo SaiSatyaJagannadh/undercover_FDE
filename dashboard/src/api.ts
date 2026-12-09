@@ -15,6 +15,9 @@ export interface ClaimSummary {
   decision: string | null;
   payout: number | null;
   paid_amount: number | null;
+  reason: string | null;
+  started_at: string | null;
+  decided_at: string | null;
 }
 
 export interface Decision {
@@ -75,6 +78,15 @@ export async function getJson<T>(url: string): Promise<T> {
 
 export function money(amount: number): string {
   return amount.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+export function duration(from: string, to: string | null): string {
+  const end = to ? Date.parse(to) : Date.now();
+  const seconds = Math.max(0, Math.round((end - Date.parse(from)) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return minutes
+    ? `${String(minutes)}m ${String(seconds % 60)}s`
+    : `${String(seconds)}s`;
 }
 
 export function label(text: string): string {

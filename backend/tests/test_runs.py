@@ -113,3 +113,23 @@ def test_steps_keep_a_run_active(client):
     conn.close()
     client.post("/api/claims/CLM-1001/steps", json={"text": "get_claim()"})
     assert client.post("/api/runs", json={"cap": 1}).status_code == 409
+
+
+def test_the_queue_shows_timing_and_reason(client):
+    client.post("/api/claims/CLM-1001/start")
+    client.post("/api/claims/CLM-1001/steps", json={"text": "get_claim()"})
+    first = client.get("/api/claims").json()[0]
+    assert first["started_at"]
+    assert first["decided_at"] is None
+    client.post(
+        "/api/claims/CLM-1001/decision",
+        json={
+            "decision": "decline",
+            "payout": 0,
+            "reason": "Not covered.",
+            "policy_section": "9",
+        },
+    )
+    first = client.get("/api/claims").json()[0]
+    assert first["reason"] == "Not covered."
+    assert first["decided_at"] >= first["started_at"]

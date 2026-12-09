@@ -11,7 +11,7 @@ DATA = Path(__file__).parent.parent / "data"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS claims (
     claim_id TEXT PRIMARY KEY, position INTEGER, status TEXT, record TEXT,
-    attempts INTEGER DEFAULT 0
+    attempts INTEGER DEFAULT 0, started_at TEXT
 );
 CREATE TABLE IF NOT EXISTS policies (policy_id TEXT PRIMARY KEY, record TEXT);
 CREATE TABLE IF NOT EXISTS customers (customer_id TEXT PRIMARY KEY, record TEXT);
@@ -46,7 +46,11 @@ TABLES = [
 
 
 # Columns added since a table was first made, so older databases keep their data.
-ADDED_COLUMNS = [("claims", "attempts INTEGER DEFAULT 0"), ("runs", "updated_at TEXT")]
+ADDED_COLUMNS = [
+    ("claims", "attempts INTEGER DEFAULT 0"),
+    ("claims", "started_at TEXT"),
+    ("runs", "updated_at TEXT"),
+]
 
 
 def load(name: str) -> Any:
@@ -83,7 +87,7 @@ def init() -> None:
 def seed(conn: sqlite3.Connection) -> None:
     """Fill the empty tables with the records in data/, leaving out the evals."""
     conn.executemany(
-        "INSERT INTO claims VALUES (?, ?, 'waiting', ?, 0)",
+        "INSERT INTO claims VALUES (?, ?, 'waiting', ?, 0, NULL)",
         [(c["claim_id"], i, json.dumps(c)) for i, c in enumerate(load("claims.json"))],
     )
     for table, key, name in [

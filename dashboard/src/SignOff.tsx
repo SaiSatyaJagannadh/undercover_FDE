@@ -52,7 +52,7 @@ export function SignOff({
         </select>
       </label>{" "}
       <button type="button" onClick={() => void signOff()}>
-        Sign off
+        Approve and sign off
       </button>
       {refused && <p role="alert">The sign-off was refused.</p>}
     </section>

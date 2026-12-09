@@ -131,10 +131,13 @@ def health() -> dict[str, str]:
 
 @app.get("/api/claims", operation_id="list_claims")
 def list_claims(conn: Conn) -> list[dict[str, Any]]:
-    """List the claims queue in order, with each claim's status and decision."""
+    """List the claims queue in order, with each claim's status, decision and timing."""
     rows = conn.execute(
-        "SELECT c.record, c.status, d.decision, d.payout, d.paid_amount"
-        " FROM claims c LEFT JOIN decisions d USING (claim_id) ORDER BY c.position"
+        "SELECT c.record, c.status, d.decision, d.payout, d.paid_amount, d.reason,"
+        " d.decided_at, COALESCE(c.started_at,"
+        " (SELECT MIN(at) FROM steps s WHERE s.claim_id = c.claim_id)) AS started_at"
+        " FROM claims c LEFT JOIN decisions d USING (claim_id)"
+        " ORDER BY c.position"
     ).fetchall()
     claims = []
     for row in rows:
@@ -150,6 +153,9 @@ def list_claims(conn: Conn) -> list[dict[str, Any]]:
                 "decision": row["decision"],
                 "payout": row["payout"],
                 "paid_amount": row["paid_amount"],
+                "reason": row["reason"],
+                "started_at": row["started_at"],
+                "decided_at": row["decided_at"],
             }
         )
     return claims
@@ -241,9 +247,9 @@ def start_claim(claim_id: str, conn: Conn) -> dict[str, str]:
     """Mark a waiting claim as in progress, counting the attempt."""
     # One statement, so two runs can never both start the same claim.
     started = conn.execute(
-        "UPDATE claims SET status = 'in_progress', attempts = attempts + 1"
-        " WHERE claim_id = ? AND status = 'waiting'",
-        (claim_id,),
+        "UPDATE claims SET status = 'in_progress', attempts = attempts + 1,"
+        " started_at = ? WHERE claim_id = ? AND status = 'waiting'",
+        (now(), claim_id),
     ).rowcount
     if not started:
         status_of(conn, claim_id)

@@ -231,3 +231,169 @@ nav a {
 .summary {
   white-space: pre-line;
 }
+
+.agent-status {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  margin-bottom: 1.25rem;
+}
+
+.agent-status strong {
+  font-size: 1.15rem;
+}
+
+.agent-status .facts {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.agent-status progress {
+  width: min(28rem, 100%);
+  accent-color: var(--cerulean);
+}
+
+.pulse {
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-top: 0.35rem;
+  border-radius: 50%;
+  background: var(--cerulean);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: 0.75rem;
+}
+
+.tile {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.5rem;
+  align-items: center;
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  background: var(--page);
+}
+
+.tile-value {
+  grid-column: 1 / -1;
+  font-size: 2rem;
+  font-weight: 600;
+}
+
+.tile-note {
+  grid-column: 1 / -1;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.dot {
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-top: 0.35rem;
+  border-radius: 50%;
+  flex: none;
+}
+
+.tile .dot {
+  margin-top: 0;
+}
+
+.dot-marigold {
+  background: var(--marigold);
+}
+
+.dot-cerulean {
+  background: var(--cerulean);
+}
+
+.dot-sea-green {
+  background: var(--sea-green);
+}
+
+.dot-raspberry {
+  background: var(--raspberry);
+}
+
+.dot-coral {
+  background: var(--coral);
+}
+
+.dot-sea-mist {
+  background: var(--sea-mist);
+}
+
+.reason {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+  max-width: 28rem;
+  opacity: 0.85;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.working-time {
+  color: var(--cerulean);
+  white-space: nowrap;
+}
+
+td {
+  vertical-align: top;
+}
+
+button.secondary {
+  background: transparent;
+  color: inherit;
+  outline: 1px solid currentcolor;
+}
+
+.approvals ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.approvals li {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  gap: 1rem;
+  align-items: center;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(4 35 46 / 70%);
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  z-index: 10;
+}
+
+.dialog {
+  width: min(40rem, 100%);
+  max-height: 90vh;
+  overflow: auto;
+}
+
+.dialog .panel {
+  background: var(--page);
+}

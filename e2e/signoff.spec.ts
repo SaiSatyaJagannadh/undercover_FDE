@@ -23,7 +23,7 @@ test("a handler signs off an approval over the limit", async ({
 
   await page.goto("/#/claims/CLM-1002");
   await expect(page.getByText("Waiting for sign-off").first()).toBeVisible();
-  await page.getByRole("button", { name: "Sign off" }).click();
+  await page.getByRole("button", { name: "Approve and sign off" }).click();
   await expect(page.getByText("Paid $1,150.00.")).toBeVisible();
   await expect(page.getByText("Signed off by HND-01.")).toBeVisible();
 });
