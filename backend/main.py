@@ -20,6 +20,7 @@ DOCUMENTS = {
     "claims_manual": "the claims manual",
 }
 APPROVAL_LIMIT: float = db.load("company.json")["payout_approval_limit"]
+MAX_ATTEMPTS = 2
 
 
 class Step(BaseModel):
@@ -39,6 +40,28 @@ class Payment(BaseModel):
 
 class SignOff(BaseModel):
     handler_id: str
+
+
+class Failure(BaseModel):
+    reason: str
+
+
+class RunStart(BaseModel):
+    cap: int = Field(ge=1, description="The most claims the run may work")
+
+
+class Todo(BaseModel):
+    claim_id: str
+    text: str
+    status: Literal["pending", "in_progress", "completed", "left_for_handler"]
+
+
+class Todos(BaseModel):
+    todos: list[Todo]
+
+
+class Summary(BaseModel):
+    summary: str
 
 
 def now() -> str:
@@ -213,11 +236,94 @@ def list_handlers(conn: Conn) -> list[dict[str, Any]]:
 
 @app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
 def start_claim(claim_id: str, conn: Conn) -> dict[str, str]:
-    """Mark a waiting claim as in progress."""
-    if status_of(conn, claim_id) not in {"waiting", "in_progress"}:
-        raise HTTPException(409, f"{claim_id} is already decided")
-    set_status(conn, claim_id, "in_progress")
+    """Mark a waiting claim as in progress, counting the attempt."""
+    if status_of(conn, claim_id) != "waiting":
+        raise HTTPException(409, f"{claim_id} is not waiting")
+    conn.execute(
+        "UPDATE claims SET status = 'in_progress', attempts = attempts + 1"
+        " WHERE claim_id = ?",
+        (claim_id,),
+    )
     return {"status": "in_progress"}
+
+
+@app.post("/api/claims/{claim_id}/fail", operation_id="fail_claim")
+def fail_claim(claim_id: str, failure: Failure, conn: Conn) -> dict[str, str]:
+    """Put back a failed claim; its second failure leaves it for a handler."""
+    if status_of(conn, claim_id) != "in_progress":
+        raise HTTPException(409, f"{claim_id} is not in progress")
+    return {"status": fail(conn, claim_id, failure.reason)}
+
+
+def fail(conn: sqlite3.Connection, claim_id: str, reason: str) -> str:
+    attempts = conn.execute(
+        "SELECT attempts FROM claims WHERE claim_id = ?", (claim_id,)
+    ).fetchone()["attempts"]
+    status = "needs_handler" if attempts >= MAX_ATTEMPTS else "waiting"
+    set_status(conn, claim_id, status)
+    conn.execute(
+        "INSERT INTO steps (claim_id, at, text) VALUES (?, ?, ?)",
+        (claim_id, now(), f"Failed: {reason}"),
+    )
+    return status
+
+
+@app.post("/api/runs", operation_id="start_run")
+def start_run(run: RunStart, conn: Conn) -> dict[str, Any]:
+    """Start a run, putting back any claim an earlier run left in progress."""
+    stuck = conn.execute(
+        "SELECT claim_id FROM claims WHERE status = 'in_progress'"
+    ).fetchall()
+    for row in stuck:
+        fail(conn, row["claim_id"], "an earlier run stopped while working it")
+    run_id = conn.execute(
+        "INSERT INTO runs (cap, started_at) VALUES (?, ?)", (run.cap, now())
+    ).lastrowid
+    return {"run_id": run_id, "recovered": [row["claim_id"] for row in stuck]}
+
+
+@app.get("/api/runs/latest", operation_id="get_latest_run")
+def get_latest_run(conn: Conn) -> dict[str, Any] | None:
+    """Get the latest run of the queue with its to-do list, or null if there is none."""
+    run = conn.execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
+    if run is None:
+        return None
+    todos = conn.execute(
+        "SELECT claim_id, text, status FROM todos WHERE run_id = ? ORDER BY position",
+        (run["run_id"],),
+    ).fetchall()
+    return {**dict(run), "todos": [dict(todo) for todo in todos]}
+
+
+def run_exists(conn: sqlite3.Connection, run_id: int) -> None:
+    if not conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone():
+        raise HTTPException(404, f"There is no run {run_id}")
+
+
+@app.put("/api/runs/{run_id}/todos", operation_id="write_todos")
+def write_todos(run_id: int, todos: Todos, conn: Conn) -> dict[str, str]:
+    """Replace a run's to-do list with the whole new list."""
+    run_exists(conn, run_id)
+    conn.execute("DELETE FROM todos WHERE run_id = ?", (run_id,))
+    conn.executemany(
+        "INSERT INTO todos VALUES (?, ?, ?, ?, ?)",
+        [
+            (run_id, i, todo.claim_id, todo.text, todo.status)
+            for i, todo in enumerate(todos.todos)
+        ],
+    )
+    return {"status": "recorded"}
+
+
+@app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
+def finish_run(run_id: int, summary: Summary, conn: Conn) -> dict[str, str]:
+    """Finish a run with the agent's summary for the handlers."""
+    run_exists(conn, run_id)
+    conn.execute(
+        "UPDATE runs SET finished_at = ?, summary = ? WHERE run_id = ?",
+        (now(), summary.summary, run_id),
+    )
+    return {"status": "finished"}
 
 
 @app.post("/api/claims/{claim_id}/steps", operation_id="record_step")

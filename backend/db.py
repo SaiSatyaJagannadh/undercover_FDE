@@ -10,7 +10,8 @@ DATA = Path(__file__).parent.parent / "data"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS claims (
-    claim_id TEXT PRIMARY KEY, position INTEGER, status TEXT, record TEXT
+    claim_id TEXT PRIMARY KEY, position INTEGER, status TEXT, record TEXT,
+    attempts INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS policies (policy_id TEXT PRIMARY KEY, record TEXT);
 CREATE TABLE IF NOT EXISTS customers (customer_id TEXT PRIMARY KEY, record TEXT);
@@ -23,9 +24,25 @@ CREATE TABLE IF NOT EXISTS decisions (
 CREATE TABLE IF NOT EXISTS steps (
     step_id INTEGER PRIMARY KEY AUTOINCREMENT, claim_id TEXT, at TEXT, text TEXT
 );
+CREATE TABLE IF NOT EXISTS runs (
+    run_id INTEGER PRIMARY KEY AUTOINCREMENT, cap INTEGER, started_at TEXT,
+    finished_at TEXT, summary TEXT
+);
+CREATE TABLE IF NOT EXISTS todos (
+    run_id INTEGER, position INTEGER, claim_id TEXT, text TEXT, status TEXT
+);
 """
 
-TABLES = ["claims", "policies", "customers", "handlers", "decisions", "steps"]
+TABLES = [
+    "claims",
+    "policies",
+    "customers",
+    "handlers",
+    "decisions",
+    "steps",
+    "runs",
+    "todos",
+]
 
 
 def load(name: str) -> Any:
@@ -44,21 +61,24 @@ def connect() -> sqlite3.Connection:
 
 
 def init() -> None:
-    """Create the tables, and seed them when empty or when UNDERCOVER_RESET is set."""
+    """Create the tables, and seed them when empty, or when UNDERCOVER_RESET is set."""
     with connect() as conn:
+        if os.getenv("UNDERCOVER_RESET"):
+            for table in TABLES:
+                conn.execute(f"DROP TABLE IF EXISTS {table}")
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(claims)")]
+        if columns and "attempts" not in columns:
+            conn.execute("ALTER TABLE claims ADD COLUMN attempts INTEGER DEFAULT 0")
         conn.executescript(SCHEMA)
-        empty = conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 0
-        if empty or os.getenv("UNDERCOVER_RESET"):
+        if conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 0:
             seed(conn)
     conn.close()
 
 
 def seed(conn: sqlite3.Connection) -> None:
-    """Replace every table's rows with the records in data/, leaving out the evals."""
-    for table in TABLES:
-        conn.execute(f"DELETE FROM {table}")  # noqa: S608
+    """Fill the empty tables with the records in data/, leaving out the evals."""
     conn.executemany(
-        "INSERT INTO claims VALUES (?, ?, 'waiting', ?)",
+        "INSERT INTO claims VALUES (?, ?, 'waiting', ?, 0)",
         [(c["claim_id"], i, json.dumps(c)) for i, c in enumerate(load("claims.json"))],
     )
     for table, key, name in [

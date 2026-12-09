@@ -78,8 +78,8 @@ Success criteria:
 
 Success criteria:
 
-- [ ] Tests: a second `start_claim` gets `409`; a first failure puts the claim back to `waiting`, a second to `needs_handler`; `fail_claim` on a decided claim gets `409` and leaves the decision alone; `start_run` recovers a claim left `in_progress`; todos are replaced as a whole and come back in order on the latest run; `finish_run` stores the summary
-- [ ] `npm run check:python` passes with coverage of 80% or more
+- [x] Tests: a second `start_claim` gets `409`; a first failure puts the claim back to `waiting`, a second to `needs_handler`; `fail_claim` on a decided claim gets `409` and leaves the decision alone; `start_run` recovers a claim left `in_progress`; todos are replaced as a whole and come back in order on the latest run; `finish_run` stores the summary
+- [x] `npm run check:python` passes with coverage of 80% or more
 
 ## Phase 3: The claim agent
 
