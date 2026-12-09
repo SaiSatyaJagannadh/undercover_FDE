@@ -119,6 +119,7 @@ def model() -> ChatOpenAI:
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
         reasoning_effort=None if name else "low",
         timeout=120,
+        max_completion_tokens=8192,
     )
 
 

@@ -1,7 +1,7 @@
 """The queue agent: plans a run and hands each claim to a fresh claim agent."""
 
 import json
-from typing import Literal
+from typing import Any, Literal
 
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
@@ -77,22 +77,32 @@ def run_queue(cap: int, thread_id: str, llm: BaseChatModel | None = None) -> str
     )
     message = f"Please run the queue. The cap for this run is {cap} claims."
     reply = ""
-    for _ in range(ROUNDS):
-        for update in agent.stream(
-            {"messages": [{"role": "user", "content": message}]},
-            config={"configurable": {"thread_id": thread_id}, "recursion_limit": 500},
-            stream_mode="updates",
-        ):
-            for node in update.values():
-                for answer in (node or {}).get("messages", []):
-                    if isinstance(answer, AIMessage) and not answer.tool_calls:
-                        reply = answer.text
-        left = missed(taken, cap)
-        if not left:
-            break
-        message = (
-            f"These claims are still waiting within the cap: {', '.join(left)}. "
-            "Work them, then finish with your summary."
-        )
+    try:
+        for _ in range(ROUNDS):
+            reply = ask(agent, message, thread_id) or reply
+            left = missed(taken, cap)
+            if not left:
+                break
+            message = (
+                f"These claims are still waiting within the cap: {', '.join(left)}. "
+                "Work them, then finish with your summary."
+            )
+    except Exception as error:  # noqa: BLE001  the run must still finish and say why
+        reply = f"The run stopped early: {type(error).__name__}: {error}"[:500]
     main.call("POST", f"/api/runs/{run_id}/finish", {"summary": reply})
+    return reply
+
+
+def ask(agent: Any, message: str, thread_id: str) -> str:
+    """Send the queue agent a message and return its last reply."""
+    reply = ""
+    for update in agent.stream(
+        {"messages": [{"role": "user", "content": message}]},
+        config={"configurable": {"thread_id": thread_id}, "recursion_limit": 500},
+        stream_mode="updates",
+    ):
+        for node in update.values():
+            for answer in (node or {}).get("messages", []):
+                if isinstance(answer, AIMessage) and not answer.tool_calls:
+                    reply = answer.text
     return reply

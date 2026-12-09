@@ -122,5 +122,5 @@ Success criteria:
 
 Success criteria:
 
-- [ ] After reseeding (`UNDERCOVER_RESET=1`), `uv run -m agent --cap 5` on the default model works five claims on its own; with the Playwright MCP server, the queue page shows the to-do list filling in and ticked off, and a claim page shows its steps and the sections read. The other 20 claims stay `waiting`
-- [ ] `npm run check` passes
+- [x] After reseeding (`UNDERCOVER_RESET=1`), `uv run -m agent --cap 5` on the default model works five claims on its own; with the Playwright MCP server, the queue page shows the to-do list filling in and ticked off, and a claim page shows its steps and the sections read. The other 20 claims stay `waiting`. Result: CLM-1001, 1008, 1011, 1018 and 1010 worked, and `uv run -m backend.score` agrees on all five. Two fixes came out of the first attempt: output is capped at 8,192 tokens, since OpenRouter refused the model's default maximum on a small balance, and a run whose queue agent fails now still finishes with a summary saying why
+- [x] `npm run check` passes

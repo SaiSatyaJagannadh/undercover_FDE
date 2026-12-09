@@ -127,3 +127,11 @@ def test_the_cli(api, monkeypatch, capsys):
     cli.main([])
     assert runs == [5, 25]
     assert capsys.readouterr().out == "ok\nok\n"
+
+
+def test_a_run_whose_queue_agent_fails_still_finishes(api):
+    reply = queue.run_queue(3, "q6", BrokenModel(messages=iter([])))
+    assert reply.startswith("The run stopped early: TimeoutError")
+    run = api.get("/api/runs/latest").json()
+    assert run["finished_at"]
+    assert run["summary"] == reply
