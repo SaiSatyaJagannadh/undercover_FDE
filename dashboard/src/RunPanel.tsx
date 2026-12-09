@@ -39,7 +39,7 @@ export function RunPanel({ run }: Readonly<{ run: Run }>) {
       {run.summary && (
         <>
           <h3>Summary</h3>
-          <p>{run.summary}</p>
+          <p className="summary">{run.summary}</p>
         </>
       )}
     </section>

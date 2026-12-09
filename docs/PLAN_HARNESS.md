@@ -124,3 +124,11 @@ Success criteria:
 
 - [x] After reseeding (`UNDERCOVER_RESET=1`), `uv run -m agent --cap 5` on the default model works five claims on its own; with the Playwright MCP server, the queue page shows the to-do list filling in and ticked off, and a claim page shows its steps and the sections read. The other 20 claims stay `waiting`. Result: CLM-1001, 1008, 1011, 1018 and 1010 worked, and `uv run -m backend.score` agrees on all five. Two fixes came out of the first attempt: output is capped at 8,192 tokens, since OpenRouter refused the model's default maximum on a small balance, and a run whose queue agent fails now still finishes with a summary saying why
 - [x] `npm run check` passes
+
+## After the build: review fixes
+
+From the review of the build against `docs/HARNESS.md`:
+
+- [x] The run summary's counts and money are worked out in code and added below the agent's summary; the trial run's summary had said $3,810.00 paid when $420.00 was paid and $3,390.00 waited for sign-off
+- [x] Starting and paying a claim are single updates, and only one run works at a time; a run with no steps or to-do updates for 15 minutes is stopped by the next one
+- [x] `npm run check` passes

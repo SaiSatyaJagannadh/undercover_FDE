@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS steps (
 );
 CREATE TABLE IF NOT EXISTS runs (
     run_id INTEGER PRIMARY KEY AUTOINCREMENT, cap INTEGER, started_at TEXT,
-    finished_at TEXT, summary TEXT
+    finished_at TEXT, summary TEXT, updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS todos (
     run_id INTEGER, position INTEGER, claim_id TEXT, text TEXT, status TEXT
@@ -43,6 +43,10 @@ TABLES = [
     "runs",
     "todos",
 ]
+
+
+# Columns added since a table was first made, so older databases keep their data.
+ADDED_COLUMNS = [("claims", "attempts INTEGER DEFAULT 0"), ("runs", "updated_at TEXT")]
 
 
 def load(name: str) -> Any:
@@ -66,9 +70,10 @@ def init() -> None:
         if os.getenv("UNDERCOVER_RESET"):
             for table in TABLES:
                 conn.execute(f"DROP TABLE IF EXISTS {table}")
-        columns = [row[1] for row in conn.execute("PRAGMA table_info(claims)")]
-        if columns and "attempts" not in columns:
-            conn.execute("ALTER TABLE claims ADD COLUMN attempts INTEGER DEFAULT 0")
+        for table, column in ADDED_COLUMNS:
+            columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+            if columns and column.split()[0] not in columns:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         conn.executescript(SCHEMA)
         if conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 0:
             seed(conn)

@@ -66,7 +66,10 @@ def tools(run_id: int, cap: int, taken: set[str]) -> list[BaseTool]:
 
 def run_queue(cap: int, thread_id: str, llm: BaseChatModel | None = None) -> str:
     """Work up to cap waiting claims, then finish the run with a summary."""
-    run_id = json.loads(main.call("POST", "/api/runs", {"cap": cap}))["run_id"]
+    started = main.call("POST", "/api/runs", {"cap": cap})
+    if started.startswith("Refused"):
+        return f"The run did not start. {started}"
+    run_id = json.loads(started)["run_id"]
     taken: set[str] = set()
     agent = create_agent(
         llm or main.model(),
@@ -89,8 +92,35 @@ def run_queue(cap: int, thread_id: str, llm: BaseChatModel | None = None) -> str
             )
     except Exception as error:  # noqa: BLE001  the run must still finish and say why
         reply = f"The run stopped early: {type(error).__name__}: {error}"[:500]
-    main.call("POST", f"/api/runs/{run_id}/finish", {"summary": reply})
-    return reply
+    summary = f"{reply}\n\n{totals(taken)}"
+    main.call("POST", f"/api/runs/{run_id}/finish", {"summary": summary})
+    return summary
+
+
+def totals(taken: set[str]) -> str:
+    """The run's counts and money, worked out in code rather than by the model."""
+    claims = [json.loads(main.call("GET", f"/api/claims/{c}")) for c in sorted(taken)]
+    decisions = [claim["decision"] for claim in claims if claim["decision"]]
+    counts = {
+        word: sum(d["decision"] == word for d in decisions)
+        for word in ("approve", "decline", "refer")
+    }
+    paid = sum(d["paid_amount"] or 0 for d in decisions)
+    held = [c for c in claims if c["status"] == "waiting_for_signoff"]
+    held_total = sum(c["decision"]["payout"] for c in held)
+    handler = [c["claim_id"] for c in claims if c["status"] == "needs_handler"]
+    waiting = [c["claim_id"] for c in claims if c["status"] == "waiting"]
+    lines = [
+        f"Totals: {len(claims)} claims worked. {counts['approve']} approved, "
+        f"{counts['decline']} declined, {counts['refer']} referred.",
+        f"Paid ${paid:,.2f}. Waiting for sign-off ${held_total:,.2f}"
+        + (f" ({', '.join(c['claim_id'] for c in held)})." if held else "."),
+    ]
+    if handler:
+        lines.append(f"Left for a handler: {', '.join(handler)}.")
+    if waiting:
+        lines.append(f"Back in the queue: {', '.join(waiting)}.")
+    return "\n".join(lines)
 
 
 def ask(agent: Any, message: str, thread_id: str) -> str:

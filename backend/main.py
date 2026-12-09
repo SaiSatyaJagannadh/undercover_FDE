@@ -5,7 +5,7 @@ import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -21,6 +21,8 @@ DOCUMENTS = {
 }
 APPROVAL_LIMIT: float = db.load("company.json")["payout_approval_limit"]
 MAX_ATTEMPTS = 2
+# A run counts as active while the agent records steps or updates its to-do list.
+RUN_IDLE_LIMIT = timedelta(minutes=15)
 
 
 class Step(BaseModel):
@@ -237,13 +239,15 @@ def list_handlers(conn: Conn) -> list[dict[str, Any]]:
 @app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
 def start_claim(claim_id: str, conn: Conn) -> dict[str, str]:
     """Mark a waiting claim as in progress, counting the attempt."""
-    if status_of(conn, claim_id) != "waiting":
-        raise HTTPException(409, f"{claim_id} is not waiting")
-    conn.execute(
+    # One statement, so two runs can never both start the same claim.
+    started = conn.execute(
         "UPDATE claims SET status = 'in_progress', attempts = attempts + 1"
-        " WHERE claim_id = ?",
+        " WHERE claim_id = ? AND status = 'waiting'",
         (claim_id,),
-    )
+    ).rowcount
+    if not started:
+        status_of(conn, claim_id)
+        raise HTTPException(409, f"{claim_id} is not waiting")
     return {"status": "in_progress"}
 
 
@@ -271,13 +275,25 @@ def fail(conn: sqlite3.Connection, claim_id: str, reason: str) -> str:
 @app.post("/api/runs", operation_id="start_run")
 def start_run(run: RunStart, conn: Conn) -> dict[str, Any]:
     """Start a run, putting back any claim an earlier run left in progress."""
+    cutoff = (datetime.now(UTC) - RUN_IDLE_LIMIT).isoformat(timespec="seconds")
+    active = conn.execute(
+        "SELECT run_id, updated_at FROM runs WHERE finished_at IS NULL"
+    ).fetchall()
+    for run_row in active:
+        if run_row["updated_at"] > cutoff:
+            raise HTTPException(409, f"Run {run_row['run_id']} is still working")
+        conn.execute(
+            "UPDATE runs SET finished_at = ?, summary = ? WHERE run_id = ?",
+            (now(), "Stopped: no activity for 15 minutes.", run_row["run_id"]),
+        )
     stuck = conn.execute(
         "SELECT claim_id FROM claims WHERE status = 'in_progress'"
     ).fetchall()
     for row in stuck:
         fail(conn, row["claim_id"], "an earlier run stopped while working it")
     run_id = conn.execute(
-        "INSERT INTO runs (cap, started_at) VALUES (?, ?)", (run.cap, now())
+        "INSERT INTO runs (cap, started_at, updated_at) VALUES (?, ?, ?)",
+        (run.cap, now(), now()),
     ).lastrowid
     return {"run_id": run_id, "recovered": [row["claim_id"] for row in stuck]}
 
@@ -304,6 +320,7 @@ def run_exists(conn: sqlite3.Connection, run_id: int) -> None:
 def write_todos(run_id: int, todos: Todos, conn: Conn) -> dict[str, str]:
     """Replace a run's to-do list with the whole new list."""
     run_exists(conn, run_id)
+    conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = ?", (now(), run_id))
     conn.execute("DELETE FROM todos WHERE run_id = ?", (run_id,))
     conn.executemany(
         "INSERT INTO todos VALUES (?, ?, ?, ?, ?)",
@@ -334,6 +351,7 @@ def record_step(claim_id: str, step: Step, conn: Conn) -> dict[str, str]:
         "INSERT INTO steps (claim_id, at, text) VALUES (?, ?, ?)",
         (claim_id, now(), step.text),
     )
+    conn.execute("UPDATE runs SET updated_at = ? WHERE finished_at IS NULL", (now(),))
     return {"status": "recorded"}
 
 
@@ -401,6 +419,7 @@ def sign_off_claim(claim_id: str, sign_off: SignOff, conn: Conn) -> dict[str, st
 def pay(conn: sqlite3.Connection, claim_id: str) -> None:
     """Pay the approved payout. No real money moves in the pilot."""
     conn.execute(
-        "UPDATE decisions SET paid_amount = payout, paid_at = ? WHERE claim_id = ?",
+        "UPDATE decisions SET paid_amount = payout, paid_at = ?"
+        " WHERE claim_id = ? AND paid_amount IS NULL",
         (now(), claim_id),
     )

@@ -17,4 +17,4 @@ Always send the whole list to `write_todos`, with every item, each time you chan
 
 ## When you finish
 
-Reply with a short summary for the handlers: how many claims were approved, declined and referred, the total paid, which payouts wait for sign-off and which claims were left for a handler.
+Reply with a short summary for the handlers: what you worked, anything unusual, and which claims need a handler's attention. Don't add up counts or money: the system adds the totals below your summary.
