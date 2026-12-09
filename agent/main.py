@@ -1,12 +1,14 @@
-"""The UnderCover Agent: decides one claim through the backend's API."""
+"""The claim agent: works one claim from a clean start, through the backend's API."""
 
 import json
 import os
+import uuid
 from typing import Any, Literal
 
 import httpx
 from dotenv import load_dotenv
 from langchain.agents import create_agent
+from langchain.agents.middleware import ModelRetryMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
@@ -17,7 +19,7 @@ load_dotenv(override=True)
 
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "openai/gpt-6-luna"
+DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
 
 
 def backend() -> httpx.Client:
@@ -109,20 +111,30 @@ TOOLS = [
 
 
 def model() -> ChatOpenAI:
-    """Return the model named in MODEL_NAME, or GPT-6 Luna by default."""
+    """Return the model named in MODEL_NAME, or DeepSeek V4.1 Flash by default."""
     name = os.getenv("MODEL_NAME")
     return ChatOpenAI(
         model=name or DEFAULT_MODEL,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
         reasoning_effort=None if name else "low",
+        timeout=120,
     )
+
+
+def retries() -> ModelRetryMiddleware:
+    """Retry the model provider's errors and timeouts, then raise."""
+    return ModelRetryMiddleware(max_retries=3, on_failure="error")
 
 
 def describe(message: AIMessage) -> list[str]:
     """Turn one model reply into the steps a handler sees."""
     steps = []
     for tool_call in message.tool_calls:
+        if tool_call["name"] == "read_section":
+            document = tool_call["args"]["document"].replace("_", " ")
+            steps.append(f"Read the {document}, section {tool_call['args']['number']}")
+            continue
         args = ", ".join(f"{k}={v}" for k, v in tool_call["args"].items())
         steps.append(f"{tool_call['name']}({args})")
     if not message.tool_calls and message.text:
@@ -131,14 +143,15 @@ def describe(message: AIMessage) -> list[str]:
 
 
 def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
-    """Run the agent on one claim, recording its steps, and return its final reply."""
+    """Run a fresh claim agent on a started claim, recording its steps."""
     instructions = json.loads(call("GET", "/api/instructions"))["claim"]
-    call("POST", f"/api/claims/{claim_id}/start")
-    agent = create_agent(llm or model(), tools=TOOLS, system_prompt=instructions)
+    agent = create_agent(
+        llm or model(), tools=TOOLS, system_prompt=instructions, middleware=[retries()]
+    )
     reply = ""
     for update in agent.stream(
         {"messages": [{"role": "user", "content": f"Please decide claim {claim_id}"}]},
-        config={"configurable": {"thread_id": thread_id}},
+        config={"configurable": {"thread_id": thread_id}, "recursion_limit": 40},
         stream_mode="updates",
     ):
         for node in update.values():
@@ -148,3 +161,30 @@ def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
                         call("POST", f"/api/claims/{claim_id}/steps", {"text": step})
                     reply = message.text
     return reply
+
+
+def work_claim(claim_id: str, llm: BaseChatModel | None = None) -> str:
+    """Work one claim and report in a line: the decision, or what went wrong."""
+    started = call("POST", f"/api/claims/{claim_id}/start")
+    if started.startswith("Refused"):
+        return f"{claim_id}: not started. {started}"
+    try:
+        run(claim_id, f"{claim_id}-{uuid.uuid4().hex[:8]}", llm)
+        problem = "it ended without recording a decision"
+    except Exception as error:  # noqa: BLE001  one bad claim must not stop the run
+        problem = f"{type(error).__name__}: {error}"[:300]
+    claim = json.loads(call("GET", f"/api/claims/{claim_id}"))
+    decision = claim["decision"]
+    unpaid = decision and decision["paid_amount"] is None
+    if unpaid and decision["decision"] == "approve" and claim["status"] == "decided":
+        call("POST", f"/api/claims/{claim_id}/payment", {"amount": decision["payout"]})
+    if decision:
+        return (
+            f"{claim_id}: {decision['decision']} ${decision['payout']:,.2f}, "
+            f"{claim['status']}"
+        )
+    status = json.loads(
+        call("POST", f"/api/claims/{claim_id}/fail", {"reason": problem})
+    )["status"]
+    where = "left for a handler" if status == "needs_handler" else "back in the queue"
+    return f"{claim_id}: failed, {where}. {problem}"

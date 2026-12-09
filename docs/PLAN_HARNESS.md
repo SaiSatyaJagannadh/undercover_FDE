@@ -83,16 +83,16 @@ Success criteria:
 
 ## Phase 3: The claim agent
 
-- `agent/claim.py`: the claim agent. Tools `get_claim`, `get_policy`, `get_claim_history`, `list_documents`, `read_section`, `record_decision`, `pay_claim`; instructions from `get_instructions`; steps posted as now, with `read_section` as "Read the …".
+- `agent/main.py`: the claim agent. Tools `get_claim`, `get_policy`, `get_claim_history`, `list_documents`, `read_section`, `record_decision`, `pay_claim`; instructions from `get_instructions`; steps posted as now, with `read_section` as "Read the …".
 - `work_claim(claim_id)` (plain function): start the claim, run a fresh claim agent, and return one line: the decision and payout, or what went wrong. Any exception, or an end without a decision, calls `fail_claim`.
 - The model: DeepSeek V4.1 Flash with low effort by default, a timeout, and `ModelRetryMiddleware`.
 - `uv run -m agent CLM-1001` works one named claim with `work_claim`.
 
 Success criteria:
 
-- [ ] Stub-model tests: a claim is decided and paid with its read steps recorded; a model that raises leaves the claim `waiting` with the error as a step, and the line says so; a model that stops without deciding does the same; a second failure leaves it `needs_handler`
-- [ ] Tests: the default model is `deepseek/deepseek-v4.1-flash` and `MODEL_NAME` overrides it; no file in `agent/` mentions `evals`
-- [ ] `npm run check:python` passes
+- [x] Stub-model tests: a claim is decided and paid with its read steps recorded; a model that raises leaves the claim `waiting` with the error as a step, and the line says so; a model that stops without deciding does the same; a second failure leaves it `needs_handler`
+- [x] Tests: the default model is `deepseek/deepseek-v4.1-flash` and `MODEL_NAME` overrides it; no file in `agent/` mentions `evals`
+- [x] `npm run check:python` passes
 
 ## Phase 4: The queue agent
 
