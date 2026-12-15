@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 
 from langchain_core.messages import AIMessage
 
@@ -127,3 +128,12 @@ PAYOUT_ARGS = (
     ' [{"description": "Suitcase", "amount": 239.99, "quantity": 1, "kind": "item",'
     ' "nights": 0, "hours": 0}]}'
 )
+
+
+def test_tracing_is_on_only_with_langfuse_keys(monkeypatch):
+    assert "callbacks" not in main.config("CLM-1001-1")
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-test")
+    traced: dict[str, Any] = dict(main.config("CLM-1001-1"))
+    assert traced["metadata"] == {"langfuse_session_id": "CLM-1001-1"}
+    assert isinstance(traced["callbacks"][0], main.CallbackHandler)

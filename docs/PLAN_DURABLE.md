@@ -124,9 +124,9 @@ Build `backend/payout.py` from `labs/week2day1_payout.py`, with the limit from `
 
 Add the `CallbackHandler` with `langfuse_session_id` set to the thread. Load `.env` only in `agent/__main__.py`. Add the autouse fixture that removes `DATABASE_URL` and the `LANGFUSE_*` keys.
 
-- [ ] A test shows a claim's config carries the Langfuse handler and the session id when the keys are set, and has no handler when they aren't.
-- [ ] `npm run check` is green with `.env` renamed to `.env.away`.
-- [ ] A live run of one claim (`uv run -m agent CLM-1001`, after reseeding) shows one Langfuse session named `CLM-1001-1`, checked through Langfuse's API.
+- [x] A test shows a claim's config carries the Langfuse handler and the session id when the keys are set, and has no handler when they aren't.
+- [x] `npm run check` is green with `.env` renamed to `.env.away`.
+- [ ] (Checked in the Phase 6 live run, on Supabase.) A live run of one claim (`uv run -m agent CLM-1001`, after reseeding) shows one Langfuse session named `CLM-1001-1`, checked through Langfuse's API.
 
 ## Phase 3: our records on Supabase
 

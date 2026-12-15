@@ -8,6 +8,8 @@ uv run -m agent CLM-1001    work one claim
 import sys
 import uuid
 
+from dotenv import load_dotenv
+
 from agent.main import work_claim
 from agent.queue import run_queue, waiting
 
@@ -21,4 +23,5 @@ def main(args: list[str]) -> None:
 
 
 if __name__ == "__main__":
+    load_dotenv(override=True)
     main(sys.argv[1:])

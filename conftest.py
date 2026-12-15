@@ -6,3 +6,12 @@ def database(tmp_path, monkeypatch):
     """Give each test a fresh database, seeded from data/."""
     monkeypatch.setenv("UNDERCOVER_DB", str(tmp_path / "test.db"))
     monkeypatch.delenv("UNDERCOVER_RESET", raising=False)
+    # Tests never reach Supabase, Langfuse or the agent's service.
+    for name in [
+        "DATABASE_URL",
+        "LANGFUSE_PUBLIC_KEY",
+        "LANGFUSE_SECRET_KEY",
+        "LANGFUSE_BASE_URL",
+        "UNDERCOVER_AGENT",
+    ]:
+        monkeypatch.delenv(name, raising=False)

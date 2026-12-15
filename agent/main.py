@@ -6,16 +6,15 @@ import uuid
 from typing import Any, Literal
 
 import httpx
-from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelRetryMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
+from langfuse.langchain import CallbackHandler
 from pydantic import BaseModel, Field, SecretStr
-
-load_dotenv(override=True)
 
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -192,6 +191,18 @@ def describe(message: AIMessage) -> list[str]:
     return steps
 
 
+def config(thread_id: str) -> RunnableConfig:
+    """A claim's run config: its thread, and its Langfuse session when tracing is on."""
+    settings: RunnableConfig = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": 40,
+    }
+    if os.getenv("LANGFUSE_PUBLIC_KEY"):
+        settings["callbacks"] = [CallbackHandler()]
+        settings["metadata"] = {"langfuse_session_id": thread_id}
+    return settings
+
+
 def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
     """Run a fresh claim agent on a started claim, recording its steps."""
     instructions = json.loads(call("GET", "/api/instructions"))["claim"]
@@ -201,7 +212,7 @@ def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
     reply = ""
     for update in agent.stream(
         {"messages": [{"role": "user", "content": f"Please decide claim {claim_id}"}]},
-        config={"configurable": {"thread_id": thread_id}, "recursion_limit": 40},
+        config=config(thread_id),
         stream_mode="updates",
     ):
         for node in update.values():
