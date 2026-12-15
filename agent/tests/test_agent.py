@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from langchain_core.messages import AIMessage
@@ -92,3 +93,37 @@ def test_the_agent_never_sees_the_evals():
     for path in Path("agent").rglob("*.py"):
         if "tests" not in path.parts:
             assert "evals" not in path.read_text(encoding="utf-8"), path
+
+
+def test_the_payout_tool_works_out_the_payout(api):
+    reply = main.calculate_payout.invoke(
+        {
+            "policy_id": "POL-2007",
+            "benefit": "baggage",
+            "lines": [
+                {
+                    "description": "Suitcase",
+                    "amount": 239.99,
+                    "quantity": 1,
+                    "kind": "item",
+                    "nights": 0,
+                    "hours": 0,
+                }
+            ],
+            "paid_by_others": 0,
+        }
+    )
+    assert '"payout":50.0' in reply
+    replies = script(payout=50.0)
+    replies.insert(3, tool_call("calculate_payout", json.loads(PAYOUT_ARGS)))
+    main.work_claim("CLM-1001", stub(*replies))
+    worked = claim(api)
+    assert worked["decision"]["payout"] == 50.0
+    assert any(s["text"].startswith("calculate_payout(") for s in worked["steps"])
+
+
+PAYOUT_ARGS = (
+    '{"policy_id": "POL-2007", "benefit": "baggage", "paid_by_others": 0, "lines":'
+    ' [{"description": "Suitcase", "amount": 239.99, "quantity": 1, "kind": "item",'
+    ' "nights": 0, "hours": 0}]}'
+)

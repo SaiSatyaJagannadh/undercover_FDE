@@ -110,15 +110,15 @@ Then authenticate again with `/mcp`. I'll only use it for reading, either way.
 
 Build `backend/payout.py` from `labs/week2day1_payout.py`, with the limit from `data/company.json`. Add the `calculate_payout` operation, and a `calculate_payout` tool for the claim agent, still on `create_agent`. Update `backend/instructions/claim.md` to use it for every approval.
 
-- [ ] `backend/tests/test_payout.py` checks:
+- [x] `backend/tests/test_payout.py` checks:
   - the lab's examples (the suitcase and T-shirts on POL-2201 pay $24.97)
   - Electronics Plus
   - paid by others and the deductible
   - the benefit maximum
   - `needs_sign_off` above the limit in `company.json`
   - a 404 for an unknown policy and a 422 for a bad benefit
-- [ ] An agent test on a stub model calls `calculate_payout`, then records the payout it returned.
-- [ ] `uv run pytest -q` and `npm run check:python` are green.
+- [x] An agent test on a stub model calls `calculate_payout`, then records the payout it returned.
+- [x] `uv run pytest -q` and `npm run check:python` are green.
 
 ## Phase 2: tracing in Langfuse, and `.env` kept out of tests
 

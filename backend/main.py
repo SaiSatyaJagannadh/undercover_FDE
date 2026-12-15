@@ -12,14 +12,14 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from backend import db
+from backend import db, payout
 
 INSTRUCTIONS = Path(__file__).parent / "instructions"
 DOCUMENTS = {
     "policy_wording": "the policy wording",
     "claims_manual": "the claims manual",
 }
-APPROVAL_LIMIT: float = db.load("company.json")["payout_approval_limit"]
+APPROVAL_LIMIT = payout.APPROVAL_LIMIT
 MAX_ATTEMPTS = 2
 # A run counts as active while the agent records steps or updates its to-do list.
 RUN_IDLE_LIMIT = timedelta(minutes=15)
@@ -181,6 +181,15 @@ def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
 def get_policy(policy_id: str, conn: Conn) -> dict[str, Any]:
     """Get a customer's policy: the plan, add-ons, purchase date, trip and travelers."""
     return record(conn, "policies", "policy_id", policy_id)
+
+
+@app.post("/api/policies/{policy_id}/payout", operation_id="calculate_payout")
+def calculate_payout(
+    policy_id: str, request: payout.PayoutRequest, conn: Conn
+) -> dict[str, Any]:
+    """Work out the payout on an approved claim with UnderCover's payout rules."""
+    policy = record(conn, "policies", "policy_id", policy_id)
+    return payout.work_out_payout(policy, request)
 
 
 @app.get("/api/customers/{customer_id}/claim-history", operation_id="get_claim_history")

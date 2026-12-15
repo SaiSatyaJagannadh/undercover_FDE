@@ -13,7 +13,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
-from pydantic import SecretStr
+from pydantic import BaseModel, Field, SecretStr
 
 load_dotenv(override=True)
 
@@ -68,6 +68,54 @@ def read_section(
     return call("GET", f"/api/documents/{document}/sections/{number}")
 
 
+class Line(BaseModel):
+    """One covered item or expense on a claim."""
+
+    description: str
+    amount: float = Field(description="The total claimed for the line, in US dollars")
+    quantity: int = Field(description="How many separate items; a pair or set is one")
+    kind: Literal[
+        "item", "electronics", "cash", "expense", "hotel", "meals_without_receipts"
+    ] = Field(
+        description="electronics is only a phone, tablet, laptop, camera or lens,"
+        " e-reader or smartwatch; expense is any other cost with a receipt"
+    )
+    nights: int = Field(description="For a hotel, the nights; otherwise 0")
+    hours: float = Field(description="For meals without receipts, the hours; else 0")
+
+
+@tool
+def calculate_payout(
+    policy_id: str,
+    benefit: Literal[
+        "trip_cancellation",
+        "trip_interruption",
+        "trip_delay",
+        "baggage_delay",
+        "baggage",
+        "passport",
+        "emergency_medical",
+    ],
+    lines: list[Line],
+    paid_by_others: float,
+) -> str:
+    """Work out the payout on an approved claim with UnderCover's payout rules.
+
+    lines are the covered items and expenses, with excluded ones left out.
+    paid_by_others is what a carrier, hotel or other party has paid or refunded
+    for the same loss, or 0.
+    """
+    return call(
+        "POST",
+        f"/api/policies/{policy_id}/payout",
+        {
+            "benefit": benefit,
+            "lines": [line.model_dump() for line in lines],
+            "paid_by_others": paid_by_others,
+        },
+    )
+
+
 @tool
 def record_decision(
     claim_id: str,
@@ -105,6 +153,7 @@ TOOLS = [
     get_claim_history,
     list_documents,
     read_section,
+    calculate_payout,
     record_decision,
     pay_claim,
 ]
