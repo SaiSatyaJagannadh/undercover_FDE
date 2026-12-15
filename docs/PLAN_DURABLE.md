@@ -166,15 +166,15 @@ Then:
 - The queue runner resumes stopped and signed-off claims before the queue agent starts.
 - Drop `pay_claim` from the tools and update the claim instructions.
 
-- [ ] Tests on a stub model with a shared `InMemorySaver`:
+- [x] Tests on a stub model with a shared `InMemorySaver`:
   - **under the limit:** decided and paid once by the `pay` node
   - **over the limit:** the graph stops at `wait`, keeping its state, and the claim is `waiting_for_signoff` and unpaid
   - **sign-off:** a resume pays the claim once, with the handler and the time recorded
   - **stopped partway:** a claim stopped after its first steps (simulated by an exception raised from the stub after two tool calls, with the checkpoint kept) carries on with the same thread. The attempts are unchanged, there's one decision, and the steps already done aren't repeated.
   - **error:** a claim that fails with an error starts afresh on thread `-2`
   - **31 model calls:** the claim fails with a clear message
-- [ ] The queue tests still pass, and a run resumes a stopped claim before new ones without it counting against the cap.
-- [ ] `npm run check:python` is green, with coverage at 80% or more.
+- [x] The queue tests still pass, and a run resumes a stopped claim before new ones without it counting against the cap.
+- [x] `npm run check:python` is green, with coverage at 80% or more.
 
 ## Phase 6: the agent's service, the end-to-end test, a live run and the docs
 

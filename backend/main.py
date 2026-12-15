@@ -180,7 +180,10 @@ def list_claims(conn: Conn) -> list[dict[str, Any]]:
 def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
     """Get one claim in full, with its status, decision and the agent's steps."""
     claim = record(conn, "claims", "claim_id", claim_id)
-    status = status_of(conn, claim_id)
+    row = one(
+        conn, "SELECT status, attempts FROM claims WHERE claim_id = :id", id=claim_id
+    )
+    status = row["status"] if row else "waiting"
     steps = rows(
         conn,
         "SELECT at, text FROM steps WHERE claim_id = :id ORDER BY step_id",
@@ -189,6 +192,7 @@ def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
     return {
         **claim,
         "status": status,
+        "attempts": row["attempts"] if row else 0,
         "decision": decision_of(conn, claim_id),
         "steps": steps,
     }

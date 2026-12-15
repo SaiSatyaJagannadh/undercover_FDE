@@ -1,24 +1,42 @@
-"""The claim agent: works one claim from a clean start, through the backend's API."""
+"""The claim agent: a LangGraph graph that works one claim through the backend's API.
+
+Its progress is saved after every step, in Supabase when DATABASE_URL is set, so a
+claim stopped partway carries on from where it got to, and a claim held for a
+handler's sign-off is picked back up and paid once the handler signs off.
+"""
 
 import json
 import os
-import uuid
-from typing import Any, Literal
+from functools import cache
+from typing import Annotated, Any, Literal, TypedDict
 
 import httpx
-from langchain.agents import create_agent
 from langchain.agents.middleware import ModelRetryMiddleware
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langfuse.langchain import CallbackHandler
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.prebuilt import ToolNode
+from langgraph.types import Command, interrupt
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, SecretStr
 
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
+MAX_MODEL_CALLS = 30
+SCHEMA = "undercover"
+# The free plan allows 15 connections through the session pooler, across processes.
+POOL_SIZE = 4
 
 
 def backend() -> httpx.Client:
@@ -140,12 +158,6 @@ def record_decision(
     )
 
 
-@tool
-def pay_claim(claim_id: str, amount: float) -> str:
-    """Pay an approved claim its approved payout, in US dollars."""
-    return call("POST", f"/api/claims/{claim_id}/payment", {"amount": amount})
-
-
 TOOLS = [
     get_claim,
     get_policy,
@@ -154,7 +166,6 @@ TOOLS = [
     read_section,
     calculate_payout,
     record_decision,
-    pay_claim,
 ]
 
 
@@ -167,6 +178,7 @@ def model() -> ChatOpenAI:
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
         reasoning_effort=None if name else "low",
         timeout=120,
+        max_retries=3,
         max_completion_tokens=8192,
     )
 
@@ -195,7 +207,7 @@ def config(thread_id: str) -> RunnableConfig:
     """A claim's run config: its thread, and its Langfuse session when tracing is on."""
     settings: RunnableConfig = {
         "configurable": {"thread_id": thread_id},
-        "recursion_limit": 40,
+        "recursion_limit": 4 * MAX_MODEL_CALLS,
     }
     if os.getenv("LANGFUSE_PUBLIC_KEY"):
         settings["callbacks"] = [CallbackHandler()]
@@ -203,42 +215,163 @@ def config(thread_id: str) -> RunnableConfig:
     return settings
 
 
-def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
-    """Run a fresh claim agent on a started claim, recording its steps."""
-    instructions = json.loads(call("GET", "/api/instructions"))["claim"]
-    agent = create_agent(
-        llm or model(), tools=TOOLS, system_prompt=instructions, middleware=[retries()]
+class ClaimState(TypedDict):
+    """What the graph keeps for one claim."""
+
+    messages: Annotated[list[AnyMessage], add_messages]
+    claim_id: str
+    model_calls: int
+    route: str
+
+
+def record_step(claim_id: str, text: str) -> None:
+    call("POST", f"/api/claims/{claim_id}/steps", {"text": text})
+
+
+def read_claim(claim_id: str) -> dict[str, Any]:
+    return json.loads(call("GET", f"/api/claims/{claim_id}"))
+
+
+def check(state: ClaimState) -> dict[str, Any]:
+    """Ask the backend what the claim needs now that the agent has finished."""
+    claim = read_claim(state["claim_id"])
+    decision = claim["decision"]
+    if not decision or decision["decision"] != "approve":
+        return {"route": END}
+    if decision["paid_amount"] is not None:
+        return {"route": END}
+    if claim["status"] == "waiting_for_signoff":
+        record_step(
+            state["claim_id"],
+            f"Waiting for a handler to sign off ${decision['payout']:,.2f}",
+        )
+        return {"route": "wait"}
+    return {"route": "pay"}
+
+
+def wait(state: ClaimState) -> dict[str, Any]:
+    """Wait for a handler's sign-off; the agent's service resumes the thread."""
+    interrupt({"claim_id": state["claim_id"]})
+    return {}
+
+
+def pay(state: ClaimState) -> dict[str, Any]:
+    """Pay the approved payout. A repeat after a restart counts as done."""
+    claim_id = state["claim_id"]
+    payout = read_claim(claim_id)["decision"]["payout"]
+    paid = call("POST", f"/api/claims/{claim_id}/payment", {"amount": payout})
+    if paid.startswith("Refused"):
+        raise RuntimeError(f"the payment was refused. {paid}")
+    record_step(claim_id, f"Paid ${payout:,.2f}")
+    return {}
+
+
+def after_agent(state: ClaimState) -> str:
+    """Run the tools the model asked for, or check what the claim needs."""
+    last = state["messages"][-1]
+    return "tools" if isinstance(last, AIMessage) and last.tool_calls else "check"
+
+
+def build(llm: BaseChatModel, saver: BaseCheckpointSaver) -> CompiledStateGraph:
+    """The claim agent's graph: agent and tools, then wait for sign-off, then pay."""
+    model_with_tools = llm.bind_tools(TOOLS)
+    instructions = SystemMessage(json.loads(call("GET", "/api/instructions"))["claim"])
+
+    def agent(state: ClaimState) -> dict[str, Any]:
+        """Call the model with the conversation so far, and record its steps."""
+        if state["model_calls"] >= MAX_MODEL_CALLS:
+            raise RuntimeError(f"it made more than {MAX_MODEL_CALLS} model calls")
+        reply = model_with_tools.invoke([instructions, *state["messages"]])
+        for step in describe(reply):
+            record_step(state["claim_id"], step)
+        return {"messages": [reply], "model_calls": state["model_calls"] + 1}
+
+    builder = StateGraph(ClaimState)
+    builder.add_node("agent", agent)
+    builder.add_node("tools", ToolNode(TOOLS))
+    builder.add_node("check", check)
+    builder.add_node("wait", wait)
+    builder.add_node("pay", pay)
+
+    builder.add_edge(START, "agent")
+    builder.add_conditional_edges("agent", after_agent, ["tools", "check"])
+    builder.add_edge("tools", "agent")
+    builder.add_conditional_edges(
+        "check", lambda state: state["route"], ["wait", "pay", END]
     )
-    reply = ""
-    for update in agent.stream(
-        {"messages": [{"role": "user", "content": f"Please decide claim {claim_id}"}]},
-        config=config(thread_id),
-        stream_mode="updates",
-    ):
-        for node in update.values():
-            for message in (node or {}).get("messages", []):
-                if isinstance(message, AIMessage):
-                    for step in describe(message):
-                        call("POST", f"/api/claims/{claim_id}/steps", {"text": step})
-                    reply = message.text
-    return reply
+    builder.add_edge("wait", "pay")
+    builder.add_edge("pay", END)
+    return builder.compile(checkpointer=saver)
+
+
+@cache
+def checkpointer() -> BaseCheckpointSaver:
+    """Postgres in our Supabase schema when DATABASE_URL is set; else in memory."""
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        return InMemorySaver()
+    pool = ConnectionPool(
+        url,
+        min_size=1,
+        max_size=POOL_SIZE,
+        kwargs={
+            "autocommit": True,
+            "prepare_threshold": 0,
+            "row_factory": dict_row,
+            "options": f"-c search_path={SCHEMA}",
+        },
+    )
+    with pool.connection() as conn:
+        conn.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")
+    saver = PostgresSaver(pool)  # pyright: ignore[reportArgumentType]
+    saver.setup()
+    return saver
+
+
+def carry_on(
+    graph: CompiledStateGraph, settings: RunnableConfig, claim: dict[str, Any]
+) -> Any:
+    """What to send the graph: a fresh start, a carry-on, or a handler's sign-off."""
+    state = graph.get_state(settings)
+    if not state.next:
+        return {
+            "messages": [HumanMessage(f"Please decide claim {claim['claim_id']}")],
+            "claim_id": claim["claim_id"],
+            "model_calls": 0,
+            "route": "",
+        }
+    if state.interrupts:
+        return Command(resume={"handler": claim["decision"]["signed_off_by"]})
+    return None
 
 
 def work_claim(claim_id: str, llm: BaseChatModel | None = None) -> str:
-    """Work one claim and report in a line: the decision, or what went wrong."""
-    started = call("POST", f"/api/claims/{claim_id}/start")
-    if started.startswith("Refused"):
-        return f"{claim_id}: not started. {started}"
+    """Work one claim and report in a line: the decision, or what went wrong.
+
+    A waiting claim starts on a new thread, one per attempt. A claim in progress,
+    stopped partway or signed off, carries on with its thread, as the same attempt.
+    """
+    found = call("GET", f"/api/claims/{claim_id}")
+    if found.startswith("Refused"):
+        return f"{claim_id}: not started. {found}"
+    claim = json.loads(found)
+    if claim["status"] == "waiting":
+        started = call("POST", f"/api/claims/{claim_id}/start")
+        if started.startswith("Refused"):
+            return f"{claim_id}: not started. {started}"
+        claim = read_claim(claim_id)
+    elif claim["status"] != "in_progress":
+        return f"{claim_id}: not started. It is {claim['status']}."
+    thread_id = f"{claim_id}-{claim['attempts']}"
+    settings = config(thread_id)
     try:
-        run(claim_id, f"{claim_id}-{uuid.uuid4().hex[:8]}", llm)
+        graph = build(llm or model(), checkpointer())
+        graph.invoke(carry_on(graph, settings, claim), settings, durability="sync")
         problem = "it ended without recording a decision"
     except Exception as error:  # noqa: BLE001  one bad claim must not stop the run
         problem = f"{type(error).__name__}: {error}"[:300]
-    claim = json.loads(call("GET", f"/api/claims/{claim_id}"))
+    claim = read_claim(claim_id)
     decision = claim["decision"]
-    unpaid = decision and decision["paid_amount"] is None
-    if unpaid and decision["decision"] == "approve" and claim["status"] == "decided":
-        call("POST", f"/api/claims/{claim_id}/payment", {"amount": decision["payout"]})
     if decision:
         return (
             f"{claim_id}: {decision['decision']} ${decision['payout']:,.2f}, "

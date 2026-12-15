@@ -69,7 +69,12 @@ def run_queue(cap: int, thread_id: str, llm: BaseChatModel | None = None) -> str
     started = main.call("POST", "/api/runs", {"cap": cap})
     if started.startswith("Refused"):
         return f"The run did not start. {started}"
-    run_id = json.loads(started)["run_id"]
+    run = json.loads(started)
+    run_id = run["run_id"]
+    # Claims stopped partway or signed off carry on first, outside the cap.
+    carried = set(run["recovered"])
+    for claim_id in run["recovered"]:
+        print(main.work_claim(claim_id))
     taken: set[str] = set()
     agent = create_agent(
         llm or main.model(),
@@ -92,7 +97,7 @@ def run_queue(cap: int, thread_id: str, llm: BaseChatModel | None = None) -> str
             )
     except Exception as error:  # noqa: BLE001  the run must still finish and say why
         reply = f"The run stopped early: {type(error).__name__}: {error}"[:500]
-    summary = f"{reply}\n\n{totals(taken)}"
+    summary = f"{reply}\n\n{totals(taken | carried)}"
     main.call("POST", f"/api/runs/{run_id}/finish", {"summary": summary})
     return summary
 

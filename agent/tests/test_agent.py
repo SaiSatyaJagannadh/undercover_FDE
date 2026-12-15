@@ -2,11 +2,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from agent import __main__ as cli
 from agent import main
-from agent.tests.conftest import BrokenModel, script, stub, tool_call
+from agent.tests.conftest import BrokenModel, StoppedModel, script, stub, tool_call
 
 
 def claim(api, claim_id="CLM-1001"):
@@ -21,20 +22,72 @@ def test_a_claim_is_decided_and_paid(api):
     steps = [step["text"] for step in worked["steps"]]
     assert steps[0] == "get_claim(claim_id=CLM-1001)"
     assert "Read the claims manual, section 7" in steps
-    assert steps[-1] == "CLM-1001: approve $420.0."
+    assert steps[-2:] == ["CLM-1001: approve $420.0.", "Paid $420.00"]
+    assert worked["decision"]["paid_at"]
 
 
 def test_payment_over_the_limit_waits_for_signoff(api):
     line = main.work_claim("CLM-1001", stub(*script(payout=1250.0)))
     assert line == "CLM-1001: approve $1,250.00, waiting_for_signoff"
     assert claim(api)["decision"]["paid_amount"] is None
+    held = graph_state("CLM-1001-1")
+    assert held.next == ("wait",)
+    assert held.values["model_calls"] == len(script())
 
 
-def test_an_approval_the_agent_did_not_pay_is_paid(api):
+def test_a_sign_off_picks_the_claim_up_and_pays_it_once(api):
+    main.work_claim("CLM-1001", stub(*script(payout=1250.0)))
+    api.post("/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"})
+    assert claim(api)["status"] == "in_progress"
+    # The model is not called again: the graph carries on from where it waited.
+    line = main.work_claim("CLM-1001", stub())
+    assert line == "CLM-1001: approve $1,250.00, decided"
+    paid = claim(api)
+    assert paid["decision"]["paid_amount"] == 1250.0
+    assert paid["decision"]["signed_off_by"] == "HND-01"
+    assert [s["text"] for s in paid["steps"]].count("Paid $1,250.00") == 1
+    assert main.work_claim("CLM-1001", stub()).endswith("It is decided.")
+
+
+def test_a_claim_stopped_partway_carries_on(api):
     replies = script()
-    del replies[4]
-    main.work_claim("CLM-1001", stub(*replies))
-    assert claim(api)["decision"]["paid_amount"] == 420.0
+    with pytest.raises(KeyboardInterrupt):
+        main.work_claim("CLM-1001", StoppedModel(messages=iter(replies[:2])))
+    stopped = claim(api)
+    assert stopped["status"] == "in_progress"
+    assert stopped["attempts"] == 1
+    line = main.work_claim("CLM-1001", stub(*replies[2:]))
+    assert line == "CLM-1001: approve $420.00, decided"
+    worked = claim(api)
+    assert worked["attempts"] == 1
+    steps = [step["text"] for step in worked["steps"]]
+    assert steps.count("get_claim(claim_id=CLM-1001)") == 1
+    assert steps.count("list_documents()") == 1
+    assert graph_state("CLM-1001-1").values["model_calls"] == len(replies)
+
+
+def test_a_claim_that_fails_starts_afresh(api):
+    main.work_claim("CLM-1001", BrokenModel(messages=iter([])))
+    line = main.work_claim("CLM-1001", stub(*script()))
+    assert line == "CLM-1001: approve $420.00, decided"
+    assert claim(api)["attempts"] == 2
+    assert graph_state("CLM-1001-2").values["model_calls"] == len(script())
+
+
+def test_too_many_model_calls(api):
+    calls = [tool_call("list_documents", {}, str(n)) for n in range(31)]
+    line = main.work_claim("CLM-1001", stub(*calls))
+    assert line.endswith("it made more than 30 model calls")
+    assert claim(api)["status"] == "waiting"
+
+
+def test_an_unknown_claim(api):
+    assert main.work_claim("CLM-9999", stub()).startswith("CLM-9999: not started")
+
+
+def graph_state(thread_id):
+    graph = main.build(stub(), main.checkpointer())
+    return graph.get_state({"configurable": {"thread_id": thread_id}})
 
 
 def test_a_provider_failure_puts_the_claim_back(api):
@@ -62,9 +115,16 @@ def test_a_second_failure_leaves_it_for_a_handler(api):
 
 
 def test_a_refusal_goes_back_to_the_model(api):
-    assert main.pay_claim.invoke({"claim_id": "CLM-1001", "amount": 1}).startswith(
-        "Refused (409)"
+    refused = main.record_decision.invoke(
+        {
+            "claim_id": "CLM-1001",
+            "decision": "approve",
+            "payout": 1,
+            "reason": "x",
+            "policy_section": "3",
+        }
     )
+    assert refused.startswith("Refused (409)")
     reply = main.read_section.invoke({"document": "claims_manual", "number": 10})
     assert "Meals without receipts" in reply
 

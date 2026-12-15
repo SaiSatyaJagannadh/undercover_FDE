@@ -3,7 +3,7 @@ from langchain_core.messages import AIMessage
 
 from agent import __main__ as cli
 from agent import main, queue
-from agent.tests.conftest import BrokenModel, script, stub, tool_call
+from agent.tests.conftest import BrokenModel, StoppedModel, script, stub, tool_call
 
 
 @pytest.fixture
@@ -169,3 +169,17 @@ def test_a_second_run_does_not_start_while_one_works(api):
     api.post("/api/runs", json={"cap": 1})
     reply = queue.run_queue(1, "q8", stub(AIMessage(content="unused")))
     assert reply.startswith("The run did not start. Refused (409)")
+
+
+def test_a_run_carries_on_a_stopped_claim_first(api, claim_models):
+    replies = script("CLM-1001")
+    with pytest.raises(KeyboardInterrupt):
+        main.work_claim("CLM-1001", StoppedModel(messages=iter(replies[:2])))
+    claim_models += [stub(*replies[2:]), stub(*script("CLM-1002"))]
+    reply = queue.run_queue(
+        1, "q9", stub(work("CLM-1002"), AIMessage(content="One more decided."))
+    )
+    assert status(api, "CLM-1001") == "decided"
+    assert status(api, "CLM-1002") == "decided"
+    assert api.get("/api/claims/CLM-1001").json()["attempts"] == 1
+    assert "Totals: 2 claims worked. 2 approved" in reply
