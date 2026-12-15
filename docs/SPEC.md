@@ -17,6 +17,13 @@ We want an AI agent, the UnderCover Agent, to work the queue the way a handler d
 
 Our goal is to handle claims straight through, as accurately as our handlers do.
 
+## Working the queue
+
+- The agent works the waiting claims in queue order, and works out each payout with our payout rules.
+- When it approves a payout over the limit, it stops and waits for a handler, keeping everything it has worked out. As soon as a handler signs off, it picks the claim back up and pays it. Between the sign-off and the payment the claim shows as in progress. If the agent isn't running at that moment, it picks the claim up the next time it runs. The payment records who signed off and when. For now a handler can only sign off.
+- If the agent is stopped partway through a claim, it carries on with that claim from where it got to the next time it runs, and that doesn't count as a new attempt. A claim that fails with an error goes back in the queue and starts afresh; after a second failure it's left for a handler.
+- No claim is ever decided or paid twice.
+
 ## What the team needs to see
 
 - The queue, with where each claim stands: waiting, in progress, waiting for sign-off or decided.

@@ -126,7 +126,7 @@ Add the `CallbackHandler` with `langfuse_session_id` set to the thread. Load `.e
 
 - [x] A test shows a claim's config carries the Langfuse handler and the session id when the keys are set, and has no handler when they aren't.
 - [x] `npm run check` is green with `.env` renamed to `.env.away`.
-- [ ] (Checked in the Phase 6 live run, on Supabase.) A live run of one claim (`uv run -m agent CLM-1001`, after reseeding) shows one Langfuse session named `CLM-1001-1`, checked through Langfuse's API.
+- [x] (Checked in the Phase 6 live run, on Supabase.) A live run of one claim shows one Langfuse session named after its thread, `CLM-1003-1`, checked through Langfuse's v2 observations API. The session is set with `propagate_attributes(session_id=...)` around the graph's run, since the metadata key alone left the graph's traces without a session.
 
 ## Phase 3: our records on Supabase
 
@@ -137,7 +137,7 @@ Rewrite `backend/db.py` and `backend/main.py` on SQLAlchemy Core. Choose Postgre
   - The Supabase MCP server's `list_tables` shows our 8 tables in the `undercover` schema.
   - `SELECT count(*) FROM undercover.claims` matches `data/claims.json`.
 - [x] `GET /api/claims` against Supabase returns the same queue as on SQLite.
-- [ ] (Checked in the Phase 6 live run.) `npm run dev` passes `.env` to the backend, and the dashboard shows the queue from Supabase.
+- [x] (Checked in the Phase 6 live run.) `npm run dev` passes `.env` to the backend, and the dashboard shows the queue from Supabase.
 
 ## Phase 4: the backend's rules for pausing and repeats
 
@@ -180,18 +180,18 @@ Then:
 
 Build `agent/service.py`, a small FastAPI app with one operation, `resume_claim`, which carries on a claim in a background thread. Add `dev:agent` to `npm run dev`. Add `e2e/agent-standin.mjs`, a Node HTTP server on port 8003 that records the calls it gets and lists them on `GET /calls`, as a Playwright `webServer`. Point the e2e backend at it with `UNDERCOVER_AGENT=http://127.0.0.1:8003`.
 
-- [ ] `e2e/signoff.spec.ts`: a sign-off on the dashboard shows the claim as in progress, and the stand-in on 8003 received `POST /claims/CLM-1002/resume`. A Python test covers the service itself on a stub model: resuming and paying.
-- [ ] `npm run check` is green with `.env` moved out of the way.
+- [x] `e2e/signoff.spec.ts`: a sign-off on the dashboard shows the claim as in progress, and the stand-in on 8003 received `POST /claims/CLM-1002/resume`. A Python test covers the service itself on a stub model: resuming and paying.
+- [x] `npm run check` is green with `.env` moved out of the way.
 
 The live run, after reseeding Supabase, on the default model:
-- [ ] `uv run -m agent --cap 5` works five claims. A claim over the limit waits for sign-off.
-- [ ] Signed off on the dashboard through the Playwright MCP server, it shows as paid within five seconds, with the handler and the time.
-- [ ] A run killed (Ctrl-C) after a claim's first steps carries on the next time on the same thread, with the attempts unchanged and one decision.
-- [ ] During the run, the Supabase MCP server shows 12 or fewer connections: `SELECT count(*) FROM pg_stat_activity WHERE usename = 'postgres'`.
-- [ ] Through Langfuse's API, the held claim's session has traces from before and after the sign-off.
+- [x] `uv run -m agent --cap 5` works five claims. A claim over the limit waits for sign-off.
+- [x] Signed off on the dashboard through the Playwright MCP server, it shows as paid within five seconds, with the handler and the time.
+- [x] A run killed (Ctrl-C) after a claim's first steps carries on the next time on the same thread, with the attempts unchanged and one decision.
+- [x] During the run, the Supabase MCP server shows 12 or fewer connections: `SELECT count(*) FROM pg_stat_activity WHERE usename = 'postgres'`.
+- [x] Through Langfuse's API, the held claim's session has traces from before and after the sign-off.
 
 The docs:
-- [ ] `docs/SPEC.md`: the section on how the agent works the queue is updated (pausing for sign-off, carrying on after a restart), and its Rules are left alone.
-- [ ] `docs/TECH_STACK.md`: Supabase with SQLAlchemy Core, LangGraph for the claim agent, the agent service and Langfuse.
-- [ ] `docs/PROCESS.md`: `npm run dev` starts the agent service too.
-- [ ] `docs/STATUS.md`: everything above, with the new commands and settings (`DATABASE_URL`, `UNDERCOVER_AGENT`, the Langfuse keys).
+- [x] `docs/SPEC.md`: the section on how the agent works the queue is updated (pausing for sign-off, carrying on after a restart), and its Rules are left alone.
+- [x] `docs/TECH_STACK.md`: Supabase with SQLAlchemy Core, LangGraph for the claim agent, the agent service and Langfuse.
+- [x] `docs/PROCESS.md`: `npm run dev` starts the agent service too.
+- [x] `docs/STATUS.md`: everything above, with the new commands and settings (`DATABASE_URL`, `UNDERCOVER_AGENT`, the Langfuse keys).

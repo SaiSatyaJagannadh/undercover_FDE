@@ -17,6 +17,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemM
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
+from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
@@ -366,7 +367,9 @@ def work_claim(claim_id: str, llm: BaseChatModel | None = None) -> str:
     settings = config(thread_id)
     try:
         graph = build(llm or model(), checkpointer())
-        graph.invoke(carry_on(graph, settings, claim), settings, durability="sync")
+        # One Langfuse session per thread, before and after a sign-off alike.
+        with propagate_attributes(session_id=thread_id):
+            graph.invoke(carry_on(graph, settings, claim), settings, durability="sync")
         problem = "it ended without recording a decision"
     except Exception as error:  # noqa: BLE001  one bad claim must not stop the run
         problem = f"{type(error).__name__}: {error}"[:300]
