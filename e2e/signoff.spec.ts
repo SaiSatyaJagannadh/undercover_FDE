@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { E2E_BACKEND } from "../playwright.config";
+import { E2E_AGENT, E2E_BACKEND } from "../playwright.config";
 
 test("a handler signs off an approval over the limit", async ({
   page,
@@ -28,6 +28,8 @@ test("a handler signs off an approval over the limit", async ({
   await expect(page.getByText(/Signed off by HND-01 on/)).toBeVisible();
   await expect(page.getByText("The agent is working.")).toBeVisible();
   await expect(page.getByText("Not paid.", { exact: false })).toBeVisible();
+  const calls = await request.get(`${E2E_AGENT}/calls`);
+  expect(await calls.json()).toContain("/claims/CLM-1002/resume");
 });
 
 test("the instructions are shown read only", async ({ page }) => {
