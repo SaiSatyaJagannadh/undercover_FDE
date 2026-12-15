@@ -24,8 +24,10 @@ test("a handler signs off an approval over the limit", async ({
   await page.goto("/#/claims/CLM-1002");
   await expect(page.getByText("Waiting for sign-off").first()).toBeVisible();
   await page.getByRole("button", { name: "Approve and sign off" }).click();
-  await expect(page.getByText("Paid $1,150.00.")).toBeVisible();
-  await expect(page.getByText("Signed off by HND-01.")).toBeVisible();
+  // No agent runs in the end-to-end tests, so the claim waits for it to pay.
+  await expect(page.getByText(/Signed off by HND-01 on/)).toBeVisible();
+  await expect(page.getByText("The agent is working.")).toBeVisible();
+  await expect(page.getByText("Not paid.", { exact: false })).toBeVisible();
 });
 
 test("the instructions are shown read only", async ({ page }) => {

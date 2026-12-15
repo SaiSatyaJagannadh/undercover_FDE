@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from backend import db
+from backend import db, main
 from backend.main import app
 
 CLAIM = "/api/claims/CLM-1001"
@@ -51,38 +51,72 @@ def test_start_and_steps(client):
 
 
 def test_approve_under_the_limit_and_pay(client):
-    assert decide(client).json() == {"status": "decided"}
-    assert pay(client, 420.0).json() == {"status": "paid"}
-    assert claim(client)["status"] == "decided"
-    assert claim(client)["decision"]["paid_amount"] == 420.0
-    assert pay(client, 420.0).status_code == 409
+    assert decide(client).json()["status"] == "decided"
+    paid = pay(client, 420.0).json()
+    assert paid["status"] == "decided"
+    assert paid["decision"]["paid_amount"] == 420.0
+    assert paid["decision"]["paid_at"]
+
+
+def test_a_repeated_payment_counts_as_done(client):
+    decide(client)
+    first = pay(client, 420.0).json()["decision"]
+    again = pay(client, 420.0)
+    assert again.status_code == 200
+    assert again.json()["decision"]["paid_at"] == first["paid_at"]
+    assert pay(client, 400.0).status_code == 409
+
+
+def test_a_repeated_decision_counts_as_done(client):
+    first = decide(client).json()
+    assert decide(client).json()["decision"] == first["decision"]
+    assert decide(client, payout=421.0).status_code == 409
+    assert decide(client, "decline", 0).status_code == 409
 
 
 def test_over_the_limit_waits_for_sign_off(client):
-    assert decide(client, payout=1250.0).json() == {"status": "waiting_for_signoff"}
+    assert decide(client, payout=1250.0).json()["status"] == "waiting_for_signoff"
     assert pay(client, 1250.0).status_code == 403
     assert claim(client)["decision"]["paid_amount"] is None
-    assert sign_off(client).json() == {"status": "paid"}
-    after = claim(client)
-    assert after["status"] == "decided"
-    assert after["decision"]["paid_amount"] == 1250.0
-    assert after["decision"]["signed_off_by"] == "HND-01"
+    # The agent's service can't be reached in tests, and the sign-off stands.
+    assert sign_off(client).json() == {"status": "in_progress"}
+    signed = claim(client)
+    assert signed["status"] == "in_progress"
+    assert signed["decision"]["signed_off_by"] == "HND-01"
+    assert signed["decision"]["signed_off_at"]
+    assert signed["decision"]["paid_amount"] is None
+    assert pay(client, 1250.0).json()["decision"]["paid_amount"] == 1250.0
+    assert claim(client)["status"] == "decided"
+
+
+def test_a_sign_off_tells_the_agent(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(main.httpx, "post", lambda url, **_: calls.append(url))
+    decide(client, payout=1250.0)
+    sign_off(client)
+    assert calls == ["http://127.0.0.1:1/claims/CLM-1001/resume"]
+
+
+def test_no_sign_off_no_payment_over_the_limit(client):
+    decide(client, payout=1250.0)
+    with db.connect() as conn:
+        conn.execute(text("UPDATE claims SET status = 'in_progress'"))
+    assert pay(client, 1250.0).status_code == 403
 
 
 def test_exactly_the_limit_needs_no_sign_off(client):
-    assert decide(client, payout=1000.0).json() == {"status": "decided"}
+    assert decide(client, payout=1000.0).json()["status"] == "decided"
 
 
 @pytest.mark.parametrize("decision", ["decline", "refer"])
 def test_decline_and_refer(client, decision):
-    assert decide(client, decision, 0).json() == {"status": "decided"}
+    assert decide(client, decision, 0).json()["status"] == "decided"
     assert pay(client, 0).status_code == 409
 
 
 def test_refusals(client):
     assert decide(client, "decline", 50).status_code == 422
     assert decide(client).status_code == 200
-    assert decide(client).status_code == 409
     assert pay(client, 400.0).status_code == 409
     assert sign_off(client).status_code == 409
 

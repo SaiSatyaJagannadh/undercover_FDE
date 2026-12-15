@@ -3,6 +3,7 @@ import {
   getJson,
   label,
   money,
+  when,
   type Claim,
   type Decision,
   type Policy,
@@ -141,7 +142,9 @@ function DecisionPanel({ decision }: Readonly<{ decision: Decision }>) {
         {decision.paid_amount === null
           ? "Not paid."
           : `Paid ${money(decision.paid_amount)}.`}
-        {decision.signed_off_by && ` Signed off by ${decision.signed_off_by}.`}
+        {decision.signed_off_by &&
+          decision.signed_off_at &&
+          ` Signed off by ${decision.signed_off_by} on ${when(decision.signed_off_at)}.`}
       </p>
     </section>
   );

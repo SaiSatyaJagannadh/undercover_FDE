@@ -12,6 +12,7 @@ def database(tmp_path, monkeypatch):
         "LANGFUSE_PUBLIC_KEY",
         "LANGFUSE_SECRET_KEY",
         "LANGFUSE_BASE_URL",
-        "UNDERCOVER_AGENT",
     ]:
         monkeypatch.delenv(name, raising=False)
+    # Nothing listens on port 1, so a sign-off's call to the agent always fails.
+    monkeypatch.setenv("UNDERCOVER_AGENT", "http://127.0.0.1:1")

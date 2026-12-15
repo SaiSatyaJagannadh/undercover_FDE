@@ -173,6 +173,7 @@ it("signs off an approval over the limit", async () => {
       payout: 1250,
       paid_amount: 1250,
       signed_off_by: "HND-02",
+      signed_off_at: "2026-12-15T03:15:00+00:00",
     },
   };
   fireEvent.click(screen.getByRole("button", { name: "Approve and sign off" }));

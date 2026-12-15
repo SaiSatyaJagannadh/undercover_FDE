@@ -52,12 +52,14 @@ def test_a_decided_claim_cannot_fail(client):
     assert claim["decision"]["decision"] == "decline"
 
 
-def test_a_run_recovers_claims_left_in_progress(client):
+def test_a_run_carries_on_claims_left_in_progress(client):
     assert client.get("/api/runs/latest").json() is None
     client.post("/api/claims/CLM-1002/start")
     run = client.post("/api/runs", json={"cap": 5}).json()
     assert run["recovered"] == ["CLM-1002"]
-    assert status(client, "CLM-1002") == "waiting"
+    claim = client.get("/api/claims/CLM-1002").json()
+    assert claim["status"] == "in_progress"
+    assert claim["steps"] == []
 
 
 def test_the_todo_list_is_replaced_whole(client):
@@ -102,8 +104,7 @@ def test_a_run_that_went_quiet_is_stopped(client):
         conn.execute(text("UPDATE runs SET updated_at = '2026-01-01T00:00:00+00:00'"))
     run = client.post("/api/runs", json={"cap": 1}).json()
     assert run == {"run_id": 2, "recovered": ["CLM-1001"]}
-    first = client.get("/api/claims").json()[0]
-    assert first["status"] == "waiting"
+    assert status(client, "CLM-1001") == "in_progress"
 
 
 def test_steps_keep_a_run_active(client):

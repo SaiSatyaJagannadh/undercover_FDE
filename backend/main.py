@@ -1,6 +1,8 @@
 """The UnderCover backend."""
 
 import json
+import logging
+import os
 import re
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
@@ -8,7 +10,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException
+import httpx
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
@@ -21,6 +24,8 @@ DOCUMENTS = {
 }
 APPROVAL_LIMIT = payout.APPROVAL_LIMIT
 MAX_ATTEMPTS = 2
+AGENT_URL = "http://127.0.0.1:8002"
+log = logging.getLogger("undercover")
 # A run counts as active while the agent records steps or updates its to-do list.
 RUN_IDLE_LIMIT = timedelta(minutes=15)
 
@@ -308,7 +313,7 @@ def add_step(conn: Connection, claim_id: str, step: str) -> None:
 
 @app.post("/api/runs", operation_id="start_run")
 def start_run(run: RunStart, conn: Conn) -> dict[str, Any]:
-    """Start a run, putting back any claim an earlier run left in progress."""
+    """Start a run, listing the claims left in progress for it to carry on first."""
     cutoff = (datetime.now(UTC) - RUN_IDLE_LIMIT).isoformat(timespec="seconds")
     active = rows(conn, "SELECT run_id, updated_at FROM runs WHERE finished_at IS NULL")
     for run_row in active:
@@ -321,9 +326,11 @@ def start_run(run: RunStart, conn: Conn) -> dict[str, Any]:
             summary="Stopped: no activity for 15 minutes.",
             id=run_row["run_id"],
         )
-    stuck = rows(conn, "SELECT claim_id FROM claims WHERE status = 'in_progress'")
-    for row in stuck:
-        fail(conn, row["claim_id"], "an earlier run stopped while working it")
+    # Claims left in progress carry on from where they got to, as the same attempt.
+    stuck = rows(
+        conn,
+        "SELECT claim_id FROM claims WHERE status = 'in_progress' ORDER BY position",
+    )
     run_id = conn.execute(
         text(
             "INSERT INTO runs (cap, started_at, updated_at) VALUES (:cap, :at, :at)"
@@ -401,9 +408,20 @@ def record_step(claim_id: str, step: Step, conn: Conn) -> dict[str, str]:
 
 
 @app.post("/api/claims/{claim_id}/decision", operation_id="record_decision")
-def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, str]:
-    """Record the decision on a claim; a payout over $1,000 waits for sign-off."""
-    if status_of(conn, claim_id) != "in_progress":
+def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, Any]:
+    """Record the decision on a claim and return the claim; over $1,000 waits."""
+    status = status_of(conn, claim_id)
+    recorded = decision_of(conn, claim_id)
+    if recorded:
+        # A step can run again after a restart: the same decision counts as done.
+        same = (recorded["decision"], recorded["payout"]) == (
+            decision.decision,
+            round(decision.payout, 2),
+        )
+        if same:
+            return get_claim(claim_id, conn)
+        raise HTTPException(409, f"{claim_id} is already decided")
+    if status != "in_progress":
         raise HTTPException(409, f"{claim_id} is not in progress")
     if decision.decision != "approve" and decision.payout != 0:
         raise HTTPException(422, "The payout must be 0 for a decline or referral")
@@ -419,33 +437,44 @@ def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, 
         at=now(),
     )
     over_limit = decision.decision == "approve" and decision.payout > APPROVAL_LIMIT
-    status = "waiting_for_signoff" if over_limit else "decided"
-    set_status(conn, claim_id, status)
-    return {"status": status}
+    set_status(conn, claim_id, "waiting_for_signoff" if over_limit else "decided")
+    return get_claim(claim_id, conn)
 
 
 @app.post("/api/claims/{claim_id}/payment", operation_id="pay_claim")
-def pay_claim(claim_id: str, payment: Payment, conn: Conn) -> dict[str, str]:
-    """Pay an approved claim; a payout over $1,000 needs sign-off first."""
-    status = status_of(conn, claim_id)
+def pay_claim(claim_id: str, payment: Payment, conn: Conn) -> dict[str, Any]:
+    """Pay an approved claim and return it; over $1,000 needs a sign-off first."""
+    status_of(conn, claim_id)
     decision = decision_of(conn, claim_id)
     if decision is None or decision["decision"] != "approve":
         raise HTTPException(409, f"{claim_id} has not been approved")
+    amount = round(payment.amount, 2)
     if decision["paid_amount"] is not None:
+        if amount == decision["paid_amount"]:
+            return get_claim(claim_id, conn)
         raise HTTPException(409, f"{claim_id} is already paid")
-    if status == "waiting_for_signoff":
+    if decision["payout"] > APPROVAL_LIMIT and decision["signed_off_by"] is None:
         raise HTTPException(
             403, "A payout over $1,000.00 waits for a handler's sign-off"
         )
-    if round(payment.amount, 2) != decision["payout"]:
+    if amount != decision["payout"]:
         raise HTTPException(409, f"The approved payout is ${decision['payout']:,.2f}")
-    pay(conn, claim_id)
-    return {"status": "paid"}
+    run_sql(
+        conn,
+        "UPDATE decisions SET paid_amount = payout, paid_at = :at"
+        " WHERE claim_id = :id AND paid_amount IS NULL",
+        at=now(),
+        id=claim_id,
+    )
+    set_status(conn, claim_id, "decided")
+    return get_claim(claim_id, conn)
 
 
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
-def sign_off_claim(claim_id: str, sign_off: SignOff, conn: Conn) -> dict[str, str]:
-    """Sign off an approval over the limit as a handler, which releases its payment."""
+def sign_off_claim(
+    claim_id: str, sign_off: SignOff, conn: Conn, tasks: BackgroundTasks
+) -> dict[str, str]:
+    """Sign off an approval over the limit; the agent picks the claim up and pays."""
     if status_of(conn, claim_id) != "waiting_for_signoff":
         raise HTTPException(409, f"{claim_id} is not waiting for sign-off")
     handler = record(conn, "handlers", "handler_id", sign_off.handler_id)
@@ -459,17 +488,17 @@ def sign_off_claim(claim_id: str, sign_off: SignOff, conn: Conn) -> dict[str, st
         at=now(),
         id=claim_id,
     )
-    set_status(conn, claim_id, "decided")
-    pay(conn, claim_id)
-    return {"status": "paid"}
+    set_status(conn, claim_id, "in_progress")
+    # Runs after the sign-off is saved and the response is sent.
+    tasks.add_task(tell_the_agent, claim_id)
+    return {"status": "in_progress"}
 
 
-def pay(conn: Connection, claim_id: str) -> None:
-    """Pay the approved payout. No real money moves in the pilot."""
-    run_sql(
-        conn,
-        "UPDATE decisions SET paid_amount = payout, paid_at = :at"
-        " WHERE claim_id = :id AND paid_amount IS NULL",
-        at=now(),
-        id=claim_id,
-    )
+def tell_the_agent(claim_id: str) -> None:
+    """Ask the agent's service to pick a signed-off claim back up."""
+    url = os.getenv("UNDERCOVER_AGENT", AGENT_URL)
+    try:
+        httpx.post(f"{url}/claims/{claim_id}/resume", timeout=5)
+    except httpx.HTTPError as error:
+        # The sign-off stands; the next run of the agent picks the claim up.
+        log.warning("The agent's service could not be reached: %s", error)

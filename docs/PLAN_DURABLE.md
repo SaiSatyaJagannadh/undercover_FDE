@@ -143,14 +143,14 @@ Rewrite `backend/db.py` and `backend/main.py` on SQLAlchemy Core. Choose Postgre
 
 Make repeats of a decision or payment idempotent. Change sign-off so it records who and when and doesn't pay. Notify the agent service in a background task. Stop `start_run` from failing claims left in progress. Require a sign-off on record before paying over the limit.
 
-- [ ] Tests:
+- [x] Tests:
   - the same decision twice returns the claim, and a different one is a 409
   - a repeated payment returns the claim, and the claim is paid once
   - a payment over the limit without a sign-off is a 403, even when the claim is `in_progress`
   - a sign-off sets `in_progress`, records the handler and the time, doesn't pay, and posts to the agent service
   - a sign-off still stands with a 200 when the agent service can't be reached
   - `start_run` lists in-progress claims without counting an attempt
-- [ ] The dashboard's tests are updated for a sign-off that returns `in_progress`, and the claim page shows "In progress" until it's paid. `npm run check:ts` is green.
+- [x] The dashboard's tests are updated for a sign-off that returns `in_progress`, and the claim page shows "In progress" until it's paid. `npm run check:ts` is green.
 
 ## Phase 5: the claim agent as a LangGraph graph, saved after every step
 

@@ -89,6 +89,13 @@ export function duration(from: string, to: string | null): string {
     : `${String(seconds)}s`;
 }
 
+export function when(iso: string): string {
+  return new Date(iso).toLocaleString("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
 export function label(text: string): string {
   const words = text.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
