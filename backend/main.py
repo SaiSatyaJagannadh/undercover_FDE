@@ -2,7 +2,6 @@
 
 import json
 import re
-import sqlite3
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -11,6 +10,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import Connection, text
 
 from backend import db, payout
 
@@ -79,48 +79,57 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="UnderCover", lifespan=lifespan)
 
 
-def get_db() -> Iterator[sqlite3.Connection]:
-    conn = db.connect()
-    try:
-        with conn:
-            yield conn
-    finally:
-        conn.close()
+def get_db() -> Iterator[Connection]:
+    with db.connect() as conn:
+        yield conn
 
 
-Conn = Annotated[sqlite3.Connection, Depends(get_db)]
+Conn = Annotated[Connection, Depends(get_db)]
 
 
-def record(conn: sqlite3.Connection, table: str, key: str, value: str) -> Any:
+def one(conn: Connection, sql: str, **params: Any) -> dict[str, Any] | None:
+    """The first row of a query, as a dict, or None."""
+    row = conn.execute(text(sql), params).mappings().first()
+    return dict(row) if row else None
+
+
+def rows(conn: Connection, sql: str, **params: Any) -> list[dict[str, Any]]:
+    """Every row of a query, as dicts."""
+    return [dict(row) for row in conn.execute(text(sql), params).mappings()]
+
+
+def run_sql(conn: Connection, sql: str, **params: Any) -> int:
+    """Run a statement and return how many rows it changed."""
+    return conn.execute(text(sql), params).rowcount
+
+
+def record(conn: Connection, table: str, key: str, value: str) -> Any:
     """Return one record from a table, or raise a 404."""
-    row = conn.execute(
-        f"SELECT record FROM {table} WHERE {key} = ?",  # noqa: S608
-        (value,),
-    ).fetchone()
+    row = one(conn, f"SELECT record FROM {table} WHERE {key} = :value", value=value)  # noqa: S608
     if row is None:
         raise HTTPException(404, f"There is no {value}")
     return json.loads(row["record"])
 
 
-def status_of(conn: sqlite3.Connection, claim_id: str) -> str:
+def status_of(conn: Connection, claim_id: str) -> str:
     """Return a claim's status, or raise a 404."""
-    row = conn.execute(
-        "SELECT status FROM claims WHERE claim_id = ?", (claim_id,)
-    ).fetchone()
+    row = one(conn, "SELECT status FROM claims WHERE claim_id = :id", id=claim_id)
     if row is None:
         raise HTTPException(404, f"There is no {claim_id}")
     return row["status"]
 
 
-def set_status(conn: sqlite3.Connection, claim_id: str, status: str) -> None:
-    conn.execute("UPDATE claims SET status = ? WHERE claim_id = ?", (status, claim_id))
+def set_status(conn: Connection, claim_id: str, status: str) -> None:
+    run_sql(
+        conn,
+        "UPDATE claims SET status = :status WHERE claim_id = :id",
+        status=status,
+        id=claim_id,
+    )
 
 
-def decision_of(conn: sqlite3.Connection, claim_id: str) -> dict[str, Any] | None:
-    row = conn.execute(
-        "SELECT * FROM decisions WHERE claim_id = ?", (claim_id,)
-    ).fetchone()
-    return dict(row) if row else None
+def decision_of(conn: Connection, claim_id: str) -> dict[str, Any] | None:
+    return one(conn, "SELECT * FROM decisions WHERE claim_id = :id", id=claim_id)
 
 
 @app.get("/api/health", operation_id="health")
@@ -132,15 +141,16 @@ def health() -> dict[str, str]:
 @app.get("/api/claims", operation_id="list_claims")
 def list_claims(conn: Conn) -> list[dict[str, Any]]:
     """List the claims queue in order, with each claim's status, decision and timing."""
-    rows = conn.execute(
+    queue = rows(
+        conn,
         "SELECT c.record, c.status, d.decision, d.payout, d.paid_amount, d.reason,"
         " d.decided_at, COALESCE(c.started_at,"
         " (SELECT MIN(at) FROM steps s WHERE s.claim_id = c.claim_id)) AS started_at"
-        " FROM claims c LEFT JOIN decisions d USING (claim_id)"
-        " ORDER BY c.position"
-    ).fetchall()
+        " FROM claims c LEFT JOIN decisions d ON d.claim_id = c.claim_id"
+        " ORDER BY c.position",
+    )
     claims = []
-    for row in rows:
+    for row in queue:
         claim = json.loads(row["record"])
         claims.append(
             {
@@ -166,14 +176,16 @@ def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
     """Get one claim in full, with its status, decision and the agent's steps."""
     claim = record(conn, "claims", "claim_id", claim_id)
     status = status_of(conn, claim_id)
-    steps = conn.execute(
-        "SELECT at, text FROM steps WHERE claim_id = ? ORDER BY step_id", (claim_id,)
-    ).fetchall()
+    steps = rows(
+        conn,
+        "SELECT at, text FROM steps WHERE claim_id = :id ORDER BY step_id",
+        id=claim_id,
+    )
     return {
         **claim,
         "status": status,
         "decision": decision_of(conn, claim_id),
-        "steps": [dict(step) for step in steps],
+        "steps": steps,
     }
 
 
@@ -247,19 +259,21 @@ def get_instructions() -> dict[str, str]:
 @app.get("/api/handlers", operation_id="list_handlers")
 def list_handlers(conn: Conn) -> list[dict[str, Any]]:
     """List the claims handlers."""
-    rows = conn.execute("SELECT record FROM handlers ORDER BY handler_id").fetchall()
-    return [json.loads(row["record"]) for row in rows]
+    handlers = rows(conn, "SELECT record FROM handlers ORDER BY handler_id")
+    return [json.loads(row["record"]) for row in handlers]
 
 
 @app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
 def start_claim(claim_id: str, conn: Conn) -> dict[str, str]:
     """Mark a waiting claim as in progress, counting the attempt."""
     # One statement, so two runs can never both start the same claim.
-    started = conn.execute(
+    started = run_sql(
+        conn,
         "UPDATE claims SET status = 'in_progress', attempts = attempts + 1,"
-        " started_at = ? WHERE claim_id = ? AND status = 'waiting'",
-        (now(), claim_id),
-    ).rowcount
+        " started_at = :at WHERE claim_id = :id AND status = 'waiting'",
+        at=now(),
+        id=claim_id,
+    )
     if not started:
         status_of(conn, claim_id)
         raise HTTPException(409, f"{claim_id} is not waiting")
@@ -274,60 +288,68 @@ def fail_claim(claim_id: str, failure: Failure, conn: Conn) -> dict[str, str]:
     return {"status": fail(conn, claim_id, failure.reason)}
 
 
-def fail(conn: sqlite3.Connection, claim_id: str, reason: str) -> str:
-    attempts = conn.execute(
-        "SELECT attempts FROM claims WHERE claim_id = ?", (claim_id,)
-    ).fetchone()["attempts"]
-    status = "needs_handler" if attempts >= MAX_ATTEMPTS else "waiting"
+def fail(conn: Connection, claim_id: str, reason: str) -> str:
+    row = one(conn, "SELECT attempts FROM claims WHERE claim_id = :id", id=claim_id)
+    status = "needs_handler" if row and row["attempts"] >= MAX_ATTEMPTS else "waiting"
     set_status(conn, claim_id, status)
-    conn.execute(
-        "INSERT INTO steps (claim_id, at, text) VALUES (?, ?, ?)",
-        (claim_id, now(), f"Failed: {reason}"),
-    )
+    add_step(conn, claim_id, f"Failed: {reason}")
     return status
+
+
+def add_step(conn: Connection, claim_id: str, step: str) -> None:
+    run_sql(
+        conn,
+        "INSERT INTO steps (claim_id, at, text) VALUES (:id, :at, :text)",
+        id=claim_id,
+        at=now(),
+        text=step,
+    )
 
 
 @app.post("/api/runs", operation_id="start_run")
 def start_run(run: RunStart, conn: Conn) -> dict[str, Any]:
     """Start a run, putting back any claim an earlier run left in progress."""
     cutoff = (datetime.now(UTC) - RUN_IDLE_LIMIT).isoformat(timespec="seconds")
-    active = conn.execute(
-        "SELECT run_id, updated_at FROM runs WHERE finished_at IS NULL"
-    ).fetchall()
+    active = rows(conn, "SELECT run_id, updated_at FROM runs WHERE finished_at IS NULL")
     for run_row in active:
         if run_row["updated_at"] > cutoff:
             raise HTTPException(409, f"Run {run_row['run_id']} is still working")
-        conn.execute(
-            "UPDATE runs SET finished_at = ?, summary = ? WHERE run_id = ?",
-            (now(), "Stopped: no activity for 15 minutes.", run_row["run_id"]),
+        run_sql(
+            conn,
+            "UPDATE runs SET finished_at = :at, summary = :summary WHERE run_id = :id",
+            at=now(),
+            summary="Stopped: no activity for 15 minutes.",
+            id=run_row["run_id"],
         )
-    stuck = conn.execute(
-        "SELECT claim_id FROM claims WHERE status = 'in_progress'"
-    ).fetchall()
+    stuck = rows(conn, "SELECT claim_id FROM claims WHERE status = 'in_progress'")
     for row in stuck:
         fail(conn, row["claim_id"], "an earlier run stopped while working it")
     run_id = conn.execute(
-        "INSERT INTO runs (cap, started_at, updated_at) VALUES (?, ?, ?)",
-        (run.cap, now(), now()),
-    ).lastrowid
+        text(
+            "INSERT INTO runs (cap, started_at, updated_at) VALUES (:cap, :at, :at)"
+            " RETURNING run_id"
+        ),
+        {"cap": run.cap, "at": now()},
+    ).scalar()
     return {"run_id": run_id, "recovered": [row["claim_id"] for row in stuck]}
 
 
 @app.get("/api/runs/latest", operation_id="get_latest_run")
 def get_latest_run(conn: Conn) -> dict[str, Any] | None:
     """Get the latest run of the queue with its to-do list, or null if there is none."""
-    run = conn.execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
+    run = one(conn, "SELECT * FROM runs ORDER BY run_id DESC LIMIT 1")
     if run is None:
         return None
-    todos = conn.execute(
-        "SELECT claim_id, text, status FROM todos WHERE run_id = ? ORDER BY position",
-        (run["run_id"],),
-    ).fetchall()
-    return {**dict(run), "todos": [dict(todo) for todo in todos]}
+    todos = rows(
+        conn,
+        "SELECT claim_id, text, status FROM todos WHERE run_id = :id ORDER BY position",
+        id=run["run_id"],
+    )
+    return {**run, "todos": todos}
 
 
-def run_exists(conn: sqlite3.Connection, run_id: int) -> None:
-    if not conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone():
+def run_exists(conn: Connection, run_id: int) -> None:
+    if not one(conn, "SELECT 1 FROM runs WHERE run_id = :id", id=run_id):
         raise HTTPException(404, f"There is no run {run_id}")
 
 
@@ -335,15 +357,21 @@ def run_exists(conn: sqlite3.Connection, run_id: int) -> None:
 def write_todos(run_id: int, todos: Todos, conn: Conn) -> dict[str, str]:
     """Replace a run's to-do list with the whole new list."""
     run_exists(conn, run_id)
-    conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = ?", (now(), run_id))
-    conn.execute("DELETE FROM todos WHERE run_id = ?", (run_id,))
-    conn.executemany(
-        "INSERT INTO todos VALUES (?, ?, ?, ?, ?)",
-        [
-            (run_id, i, todo.claim_id, todo.text, todo.status)
-            for i, todo in enumerate(todos.todos)
-        ],
+    run_sql(
+        conn, "UPDATE runs SET updated_at = :at WHERE run_id = :id", at=now(), id=run_id
     )
+    run_sql(conn, "DELETE FROM todos WHERE run_id = :id", id=run_id)
+    if todos.todos:
+        conn.execute(
+            text(
+                "INSERT INTO todos (run_id, position, claim_id, text, status)"
+                " VALUES (:run_id, :position, :claim_id, :text, :status)"
+            ),
+            [
+                {"run_id": run_id, "position": i, **todo.model_dump()}
+                for i, todo in enumerate(todos.todos)
+            ],
+        )
     return {"status": "recorded"}
 
 
@@ -351,9 +379,12 @@ def write_todos(run_id: int, todos: Todos, conn: Conn) -> dict[str, str]:
 def finish_run(run_id: int, summary: Summary, conn: Conn) -> dict[str, str]:
     """Finish a run with the agent's summary for the handlers."""
     run_exists(conn, run_id)
-    conn.execute(
-        "UPDATE runs SET finished_at = ?, summary = ? WHERE run_id = ?",
-        (now(), summary.summary, run_id),
+    run_sql(
+        conn,
+        "UPDATE runs SET finished_at = :at, summary = :summary WHERE run_id = :id",
+        at=now(),
+        summary=summary.summary,
+        id=run_id,
     )
     return {"status": "finished"}
 
@@ -362,11 +393,10 @@ def finish_run(run_id: int, summary: Summary, conn: Conn) -> dict[str, str]:
 def record_step(claim_id: str, step: Step, conn: Conn) -> dict[str, str]:
     """Record one step the agent took on a claim."""
     status_of(conn, claim_id)
-    conn.execute(
-        "INSERT INTO steps (claim_id, at, text) VALUES (?, ?, ?)",
-        (claim_id, now(), step.text),
+    add_step(conn, claim_id, step.text)
+    run_sql(
+        conn, "UPDATE runs SET updated_at = :at WHERE finished_at IS NULL", at=now()
     )
-    conn.execute("UPDATE runs SET updated_at = ? WHERE finished_at IS NULL", (now(),))
     return {"status": "recorded"}
 
 
@@ -377,17 +407,16 @@ def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, 
         raise HTTPException(409, f"{claim_id} is not in progress")
     if decision.decision != "approve" and decision.payout != 0:
         raise HTTPException(422, "The payout must be 0 for a decline or referral")
-    conn.execute(
+    run_sql(
+        conn,
         "INSERT INTO decisions (claim_id, decision, payout, reason, policy_section,"
-        " decided_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            claim_id,
-            decision.decision,
-            round(decision.payout, 2),
-            decision.reason,
-            decision.policy_section,
-            now(),
-        ),
+        " decided_at) VALUES (:id, :decision, :payout, :reason, :section, :at)",
+        id=claim_id,
+        decision=decision.decision,
+        payout=round(decision.payout, 2),
+        reason=decision.reason,
+        section=decision.policy_section,
+        at=now(),
     )
     over_limit = decision.decision == "approve" and decision.payout > APPROVAL_LIMIT
     status = "waiting_for_signoff" if over_limit else "decided"
@@ -422,19 +451,25 @@ def sign_off_claim(claim_id: str, sign_off: SignOff, conn: Conn) -> dict[str, st
     handler = record(conn, "handlers", "handler_id", sign_off.handler_id)
     if not handler["can_approve_over_limit"]:
         raise HTTPException(403, f"{handler['name']} cannot sign off this payout")
-    conn.execute(
-        "UPDATE decisions SET signed_off_by = ?, signed_off_at = ? WHERE claim_id = ?",
-        (sign_off.handler_id, now(), claim_id),
+    run_sql(
+        conn,
+        "UPDATE decisions SET signed_off_by = :handler, signed_off_at = :at"
+        " WHERE claim_id = :id",
+        handler=sign_off.handler_id,
+        at=now(),
+        id=claim_id,
     )
     set_status(conn, claim_id, "decided")
     pay(conn, claim_id)
     return {"status": "paid"}
 
 
-def pay(conn: sqlite3.Connection, claim_id: str) -> None:
+def pay(conn: Connection, claim_id: str) -> None:
     """Pay the approved payout. No real money moves in the pilot."""
-    conn.execute(
-        "UPDATE decisions SET paid_amount = payout, paid_at = ?"
-        " WHERE claim_id = ? AND paid_amount IS NULL",
-        (now(), claim_id),
+    run_sql(
+        conn,
+        "UPDATE decisions SET paid_amount = payout, paid_at = :at"
+        " WHERE claim_id = :id AND paid_amount IS NULL",
+        at=now(),
+        id=claim_id,
     )

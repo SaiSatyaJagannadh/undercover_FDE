@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from backend import db
 from backend.main import app
@@ -98,8 +99,7 @@ def test_a_run_that_went_quiet_is_stopped(client):
     client.post("/api/runs", json={"cap": 1})
     client.post("/api/claims/CLM-1001/start")
     with db.connect() as conn:
-        conn.execute("UPDATE runs SET updated_at = '2026-01-01T00:00:00+00:00'")
-    conn.close()
+        conn.execute(text("UPDATE runs SET updated_at = '2026-01-01T00:00:00+00:00'"))
     run = client.post("/api/runs", json={"cap": 1}).json()
     assert run == {"run_id": 2, "recovered": ["CLM-1001"]}
     first = client.get("/api/claims").json()[0]
@@ -109,8 +109,7 @@ def test_a_run_that_went_quiet_is_stopped(client):
 def test_steps_keep_a_run_active(client):
     client.post("/api/runs", json={"cap": 1})
     with db.connect() as conn:
-        conn.execute("UPDATE runs SET updated_at = '2026-01-01T00:00:00+00:00'")
-    conn.close()
+        conn.execute(text("UPDATE runs SET updated_at = '2026-01-01T00:00:00+00:00'"))
     client.post("/api/claims/CLM-1001/steps", json={"text": "get_claim()"})
     assert client.post("/api/runs", json={"cap": 1}).status_code == 409
 

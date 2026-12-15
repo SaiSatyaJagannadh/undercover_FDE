@@ -2,6 +2,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from backend import db
 from backend.main import app
@@ -92,13 +93,13 @@ def test_sign_off_needs_a_handler_who_can(client):
     with db.connect() as conn:
         handler = json.loads(
             conn.execute(
-                "SELECT record FROM handlers WHERE handler_id = 'HND-03'"
-            ).fetchone()["record"]
+                text("SELECT record FROM handlers WHERE handler_id = 'HND-03'")
+            ).scalar_one()
         )
         handler["can_approve_over_limit"] = False
         conn.execute(
-            "UPDATE handlers SET record = ? WHERE handler_id = 'HND-03'",
-            (json.dumps(handler),),
+            text("UPDATE handlers SET record = :record WHERE handler_id = 'HND-03'"),
+            {"record": json.dumps(handler)},
         )
     assert sign_off(client, "HND-03").status_code == 403
 

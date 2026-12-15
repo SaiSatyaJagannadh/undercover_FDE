@@ -1,51 +1,98 @@
-"""The UnderCover database: SQLite, seeded from data/."""
+"""The UnderCover database: Supabase when DATABASE_URL is set, SQLite otherwise.
+
+Queries are SQLAlchemy Core text, written once for both. On Postgres our tables,
+the agent's checkpoints included, live in the undercover schema, set as the
+connection's search_path, so the queries need no schema name.
+"""
 
 import json
 import os
-import sqlite3
+from contextlib import AbstractContextManager
+from functools import cache
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import (
+    Column,
+    Connection,
+    Double,
+    Engine,
+    Integer,
+    MetaData,
+    Table,
+    Text,
+    create_engine,
+    inspect,
+    text,
+)
+from sqlalchemy.pool import NullPool
+
 DATA = Path(__file__).parent.parent / "data"
+SCHEMA = "undercover"
+# The free plan allows 15 connections through the session pooler, across processes.
+POOL_SIZE = 4
+CHECKPOINT_TABLES = ["checkpoint_writes", "checkpoint_blobs", "checkpoints"]
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS claims (
-    claim_id TEXT PRIMARY KEY, position INTEGER, status TEXT, record TEXT,
-    attempts INTEGER DEFAULT 0, started_at TEXT
-);
-CREATE TABLE IF NOT EXISTS policies (policy_id TEXT PRIMARY KEY, record TEXT);
-CREATE TABLE IF NOT EXISTS customers (customer_id TEXT PRIMARY KEY, record TEXT);
-CREATE TABLE IF NOT EXISTS handlers (handler_id TEXT PRIMARY KEY, record TEXT);
-CREATE TABLE IF NOT EXISTS decisions (
-    claim_id TEXT PRIMARY KEY, decision TEXT, payout REAL, reason TEXT,
-    policy_section TEXT, decided_at TEXT, signed_off_by TEXT, signed_off_at TEXT,
-    paid_amount REAL, paid_at TEXT
-);
-CREATE TABLE IF NOT EXISTS steps (
-    step_id INTEGER PRIMARY KEY AUTOINCREMENT, claim_id TEXT, at TEXT, text TEXT
-);
-CREATE TABLE IF NOT EXISTS runs (
-    run_id INTEGER PRIMARY KEY AUTOINCREMENT, cap INTEGER, started_at TEXT,
-    finished_at TEXT, summary TEXT, updated_at TEXT
-);
-CREATE TABLE IF NOT EXISTS todos (
-    run_id INTEGER, position INTEGER, claim_id TEXT, text TEXT, status TEXT
-);
-"""
-
-TABLES = [
+metadata = MetaData()
+Table(
     "claims",
-    "policies",
-    "customers",
-    "handlers",
+    metadata,
+    Column("claim_id", Text, primary_key=True),
+    Column("position", Integer),
+    Column("status", Text),
+    Column("record", Text),
+    Column("attempts", Integer, server_default="0"),
+    Column("started_at", Text),
+)
+for name, key in [
+    ("policies", "policy_id"),
+    ("customers", "customer_id"),
+    ("handlers", "handler_id"),
+]:
+    Table(name, metadata, Column(key, Text, primary_key=True), Column("record", Text))
+Table(
     "decisions",
+    metadata,
+    Column("claim_id", Text, primary_key=True),
+    Column("decision", Text),
+    Column("payout", Double),
+    Column("reason", Text),
+    Column("policy_section", Text),
+    Column("decided_at", Text),
+    Column("signed_off_by", Text),
+    Column("signed_off_at", Text),
+    Column("paid_amount", Double),
+    Column("paid_at", Text),
+)
+Table(
     "steps",
+    metadata,
+    Column("step_id", Integer, primary_key=True, autoincrement=True),
+    Column("claim_id", Text),
+    Column("at", Text),
+    Column("text", Text),
+)
+Table(
     "runs",
+    metadata,
+    Column("run_id", Integer, primary_key=True, autoincrement=True),
+    Column("cap", Integer),
+    Column("started_at", Text),
+    Column("finished_at", Text),
+    Column("summary", Text),
+    Column("updated_at", Text),
+)
+Table(
     "todos",
-]
+    metadata,
+    Column("run_id", Integer),
+    Column("position", Integer),
+    Column("claim_id", Text),
+    Column("text", Text),
+    Column("status", Text),
+)
 
-
-# Columns added since a table was first made, so older databases keep their data.
+# Columns added since a table was first made, so older SQLite files keep their data.
 ADDED_COLUMNS = [
     ("claims", "attempts INTEGER DEFAULT 0"),
     ("claims", "started_at TEXT"),
@@ -58,44 +105,93 @@ def load(name: str) -> Any:
     return json.loads((DATA / name).read_text(encoding="utf-8"))
 
 
-def connect() -> sqlite3.Connection:
-    """Open the database named in UNDERCOVER_DB, or undercover.db by default."""
-    # FastAPI may open and close a request's connection on different threads.
-    conn = sqlite3.connect(
-        os.getenv("UNDERCOVER_DB", "undercover.db"), check_same_thread=False
+def postgres_url() -> str | None:
+    """DATABASE_URL for SQLAlchemy's psycopg driver, or None when it isn't set."""
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        return None
+    return url.replace("postgresql://", "postgresql+psycopg://", 1).replace(
+        "postgres://", "postgresql+psycopg://", 1
     )
-    conn.row_factory = sqlite3.Row
-    return conn
+
+
+@cache
+def make_engine(url: str) -> Engine:
+    if url.startswith("sqlite"):
+        # FastAPI may open and close a request's connection on different threads.
+        return create_engine(
+            url, poolclass=NullPool, connect_args={"check_same_thread": False}
+        )
+    return create_engine(
+        url,
+        pool_size=POOL_SIZE,
+        max_overflow=0,
+        pool_pre_ping=True,
+        connect_args={"options": f"-c search_path={SCHEMA}"},
+    )
+
+
+def engine() -> Engine:
+    """Supabase when DATABASE_URL is set, else the SQLite file in UNDERCOVER_DB."""
+    sqlite = f"sqlite:///{os.getenv('UNDERCOVER_DB', 'undercover.db')}"
+    return make_engine(postgres_url() or sqlite)
+
+
+def connect() -> AbstractContextManager[Connection]:
+    """A connection in a transaction, committed when the block ends."""
+    return engine().begin()
 
 
 def init() -> None:
     """Create the tables, and seed them when empty, or when UNDERCOVER_RESET is set."""
     with connect() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}"))
         if os.getenv("UNDERCOVER_RESET"):
-            for table in TABLES:
-                conn.execute(f"DROP TABLE IF EXISTS {table}")
-        for table, column in ADDED_COLUMNS:
-            columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
-            if columns and column.split()[0] not in columns:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
-        conn.executescript(SCHEMA)
-        if conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 0:
+            reset(conn)
+        add_columns(conn)
+        metadata.create_all(conn)
+        if conn.execute(text("SELECT COUNT(*) FROM claims")).scalar() == 0:
             seed(conn)
-    conn.close()
 
 
-def seed(conn: sqlite3.Connection) -> None:
+def reset(conn: Connection) -> None:
+    """Drop our tables, and the agent's checkpoints, whose threads restart at 1."""
+    metadata.drop_all(conn)
+    existing = inspect(conn).get_table_names()
+    for table in CHECKPOINT_TABLES:
+        if table in existing:
+            conn.execute(text(f"DELETE FROM {table}"))  # noqa: S608
+
+
+def add_columns(conn: Connection) -> None:
+    existing = inspect(conn)
+    for table, column in ADDED_COLUMNS:
+        if not existing.has_table(table):
+            continue
+        names = [c["name"] for c in existing.get_columns(table)]
+        if column.split()[0] not in names:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column}"))
+
+
+def seed(conn: Connection) -> None:
     """Fill the empty tables with the records in data/, leaving out the evals."""
-    conn.executemany(
-        "INSERT INTO claims VALUES (?, ?, 'waiting', ?, 0, NULL)",
-        [(c["claim_id"], i, json.dumps(c)) for i, c in enumerate(load("claims.json"))],
+    conn.execute(
+        text(
+            "INSERT INTO claims (claim_id, position, status, record, attempts)"
+            " VALUES (:claim_id, :position, 'waiting', :record, 0)"
+        ),
+        [
+            {"claim_id": c["claim_id"], "position": i, "record": json.dumps(c)}
+            for i, c in enumerate(load("claims.json"))
+        ],
     )
     for table, key, name in [
         ("policies", "policy_id", "policies.json"),
         ("customers", "customer_id", "customers.json"),
         ("handlers", "handler_id", "handlers.json"),
     ]:
-        conn.executemany(
-            f"INSERT INTO {table} VALUES (?, ?)",  # noqa: S608
-            [(r[key], json.dumps(r)) for r in load(name)],
+        conn.execute(
+            text(f"INSERT INTO {table} VALUES (:key, :record)"),  # noqa: S608
+            [{"key": r[key], "record": json.dumps(r)} for r in load(name)],
         )

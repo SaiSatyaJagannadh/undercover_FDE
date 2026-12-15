@@ -132,12 +132,12 @@ Add the `CallbackHandler` with `langfuse_session_id` set to the thread. Load `.e
 
 Rewrite `backend/db.py` and `backend/main.py` on SQLAlchemy Core. Choose Postgres or SQLite by `DATABASE_URL`, with the `undercover` schema, a pool of 4, and reseeding on both. Run `uv sync` first: `sqlalchemy` is in `pyproject.toml` but not installed yet.
 
-- [ ] Every existing backend test passes unchanged on SQLite with no network.
-- [ ] `UNDERCOVER_RESET=1 uv run --env-file .env -m uvicorn backend.main:app` reseeds Supabase.
+- [x] Every existing backend test passes on SQLite (the three that write to the database directly now use SQLAlchemy's `text()`) with no network.
+- [x] `UNDERCOVER_RESET=1 uv run --env-file .env -m uvicorn backend.main:app` reseeds Supabase.
   - The Supabase MCP server's `list_tables` shows our 8 tables in the `undercover` schema.
   - `SELECT count(*) FROM undercover.claims` matches `data/claims.json`.
-- [ ] `GET /api/claims` against Supabase returns the same queue as on SQLite.
-- [ ] `npm run dev` passes `.env` to the backend, and the dashboard shows the queue from Supabase.
+- [x] `GET /api/claims` against Supabase returns the same queue as on SQLite.
+- [ ] (Checked in the Phase 6 live run.) `npm run dev` passes `.env` to the backend, and the dashboard shows the queue from Supabase.
 
 ## Phase 4: the backend's rules for pausing and repeats
 

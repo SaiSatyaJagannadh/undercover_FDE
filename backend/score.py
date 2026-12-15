@@ -5,6 +5,8 @@ A command, not a route, so the agent never sees the handlers' decisions.
 
 from typing import Any
 
+from sqlalchemy import text
+
 from backend import db
 
 
@@ -41,8 +43,8 @@ def score(agent: dict[str, dict[str, Any]], handlers: list[dict[str, Any]]) -> s
 
 def main() -> None:
     with db.connect() as conn:
-        rows = conn.execute("SELECT claim_id, decision, payout FROM decisions")
-        agent = {row["claim_id"]: dict(row) for row in rows}
+        rows = conn.execute(text("SELECT claim_id, decision, payout FROM decisions"))
+        agent = {row["claim_id"]: dict(row) for row in rows.mappings()}
     print(score(agent, db.load("evals/decisions.json")))
 
 
