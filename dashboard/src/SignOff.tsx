@@ -51,7 +51,11 @@ export function SignOff({
           ))}
         </select>
       </label>{" "}
-      <button type="button" onClick={() => void signOff()}>
+      <button
+        type="button"
+        disabled={!handlerId}
+        onClick={() => void signOff()}
+      >
         Approve and sign off
       </button>
       {refused && <p role="alert">The sign-off was refused.</p>}
