@@ -397,3 +397,29 @@ button.secondary {
 .dialog .panel {
   background: var(--page);
 }
+
+.start-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.start-run input[type="number"] {
+  width: 4rem;
+}
+
+.start-run p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+tr.miss td {
+  background: color-mix(in srgb, var(--raspberry) 10%, transparent);
+}
+
+.miss-label {
+  margin: 0.25rem 0 0;
+  color: var(--raspberry);
+  font-weight: 600;
+}

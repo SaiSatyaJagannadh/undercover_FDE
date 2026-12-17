@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { ClaimSummary, Run } from "./api";
+import type { Claim, ClaimSummary, Decision, Run } from "./api";
 
 export const summary: ClaimSummary = {
   claim_id: "CLM-1001",
@@ -82,4 +82,39 @@ export const run: Run = {
       paid_amount: null,
     },
   ],
+};
+
+export const decision: Decision = {
+  decision: "approve",
+  payout: 420,
+  reason: "Covered by trip delay.",
+  policy_section: "3. Trip Delay",
+  decided_at: "2026-12-03T10:00:00+00:00",
+  signed_off_by: null,
+  signed_off_at: null,
+  paid_amount: 420,
+  paid_at: "2026-12-03T10:00:00+00:00",
+};
+
+export const claim: Claim = {
+  claim_id: "CLM-1001",
+  policy_id: "POL-2001",
+  customer_id: "CUS-3001",
+  claim_type: "trip_delay",
+  submitted_on: "2026-06-24",
+  incident_date: "2026-06-18",
+  incident_location: "Rome, Italy",
+  summary: "Flight home canceled",
+  story: "My flight home from Rome was canceled.",
+  items: [
+    { description: "Airport hotel", category: "accommodation", amount: 245 },
+  ],
+  amount_claimed: 420,
+  documents: [
+    { name: "Hotel receipt", type: "receipt", content: "One night." },
+  ],
+  status: "decided",
+  evaluation_id: null,
+  decision,
+  steps: [],
 };

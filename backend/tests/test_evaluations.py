@@ -110,3 +110,77 @@ def test_starting_an_evaluation_passes_the_set_to_the_service(client, monkeypatc
     assert calls == [("/evaluations", body)]
     wrong = {**body, "dataset": "queue"}
     assert client.post("/api/evaluations", json=wrong).status_code == 422
+
+
+def answer(client, copy_id, decision, payout, seconds):
+    client.post(f"/api/claims/{copy_id}/start")
+    client.post(
+        f"/api/claims/{copy_id}/work",
+        json={
+            "run_id": int(copy_id.split("-E")[1]),
+            "started_at": "2026-12-16T10:00:00+00:00",
+            "seconds": seconds,
+        },
+    )
+    client.post(
+        f"/api/claims/{copy_id}/model-calls",
+        json={
+            "run_id": int(copy_id.split("-E")[1]),
+            "input_tokens": 1,
+            "output_tokens": 1,
+            "cost": 0.01,
+        },
+    )
+    if decision:
+        client.post(
+            f"/api/claims/{copy_id}/decision",
+            json={
+                "decision": decision,
+                "payout": payout,
+                "reason": "x",
+                "policy_section": "3",
+            },
+        )
+
+
+def test_the_measures_match_ones_worked_out_by_hand(client):
+    run = evaluation(client, tiny=True)
+    run_id = run["run_id"]
+    answers = {
+        "CLM-1007": ("approve", 50, 10),  # right
+        "CLM-1020": ("approve", 300, 20),  # right decision, $60 too much
+        "CLM-1021": ("decline", 0, 30),  # wrongful decline: $1,500
+        "CLM-1015": (None, 0, 40),  # not decided, so a needless referral: $50
+        "CLM-1017": ("approve", 200, 0),  # wrongful approval: its payout
+    }
+    for original, (decision, payout, seconds) in answers.items():
+        answer(client, f"{original}-E{run_id}", decision, payout, seconds)
+    client.post(f"/api/runs/{run_id}/finish")
+    scored = client.get(f"/api/evaluations/{run_id}").json()
+    measures = scored["measures"]
+    assert measures["decision_accuracy"] == pytest.approx(0.4)
+    assert measures["accuracy"] == pytest.approx(0.2)
+    assert measures["cost_of_mistakes"] == pytest.approx(1810)
+    assert measures["straight_through"] == pytest.approx(0.8)
+    assert measures["cost_per_claim"] == pytest.approx(0.01)
+    assert measures["seconds_per_claim"] == pytest.approx(20)
+    assert measures["run_seconds"] >= 0
+    by_id = {claim["original_id"]: claim for claim in scored["claims"]}
+    assert by_id["CLM-1015"]["decision"] == "refer"
+    assert by_id["CLM-1015"]["handler_decision"] == "decline"
+    assert by_id["CLM-1020"]["mistake_cost"] == pytest.approx(60)
+    assert [c["right"] for c in scored["claims"]].count(True) == 1
+    listed = client.get("/api/evaluations").json()
+    assert [e["run_id"] for e in listed] == [run_id]
+    assert listed[0]["measures"] == measures
+    assert "claims" not in listed[0]
+
+
+def test_the_scoreboard_lists_the_newest_first(client):
+    first = evaluation(client, tiny=True)["run_id"]
+    second = evaluation(client, "held_out", tiny=True)["run_id"]
+    listed = client.get("/api/evaluations").json()
+    assert [e["run_id"] for e in listed] == [second, first]
+    assert listed[0]["measures"]["run_seconds"] is None
+    dispatch = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    assert client.get(f"/api/evaluations/{dispatch}").status_code == 404

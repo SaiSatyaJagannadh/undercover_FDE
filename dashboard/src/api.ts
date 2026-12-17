@@ -51,6 +51,7 @@ export interface Claim {
   amount_claimed: number;
   documents: { name: string; type: string; content: string }[];
   status: Status;
+  evaluation_id: number | null;
   decision: Decision | null;
   steps: Step[];
 }
@@ -146,6 +147,35 @@ export interface Run {
   summary: RunSummary | null;
 }
 
+export interface Measures {
+  decision_accuracy: number;
+  accuracy: number;
+  cost_of_mistakes: number;
+  straight_through: number;
+  cost_per_claim: number;
+  seconds_per_claim: number;
+  run_seconds: number | null;
+}
+
+export interface ScoredClaim extends RunClaim {
+  original_id: string;
+  reason: string | null;
+  handler_decision: string;
+  handler_payout: number;
+  right: boolean;
+  mistake_cost: number;
+}
+
+export type Evaluation = Omit<Run, "claims" | "summary"> & {
+  measures: Measures;
+};
+
+export type EvaluationDetail = Evaluation & { claims: ScoredClaim[] };
+
+export function percent(share: number): string {
+  return `${String(Math.round(share * 100))}%`;
+}
+
 export function seconds(total: number): string {
   const whole = Math.round(total);
   const minutes = Math.floor(whole / 60);
@@ -177,4 +207,16 @@ export interface Handler {
   name: string;
   role: string;
   can_approve_over_limit: boolean;
+}
+
+const SETS: Record<string, string> = {
+  evaluation: "Evaluation set",
+  held_out: "Held-out set",
+};
+
+export function setName(
+  run: Readonly<{ dataset: string | null; tiny: boolean }>,
+) {
+  const name = SETS[run.dataset ?? ""] ?? "";
+  return run.tiny ? `${name}, tiny` : name;
 }

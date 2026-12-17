@@ -18,6 +18,54 @@ def agrees(agent: dict[str, Any], handler: dict[str, Any]) -> bool:
     )
 
 
+WRONGFUL_DECLINE = 1500
+NEEDLESS_REFERRAL = 50
+
+
+def mistake_cost(agent: dict[str, Any], handler: dict[str, Any]) -> float:
+    """What the agent's answer costs UnderCover, against the handler's decision."""
+    if agent["decision"] == handler["decision"]:
+        if agent["decision"] == "approve":
+            return abs(agent["payout"] - handler["payout"])
+        return 0
+    if agent["decision"] == "decline":
+        return WRONGFUL_DECLINE
+    if agent["decision"] == "approve":
+        # Whether or not it was paid.
+        return agent["payout"]
+    return NEEDLESS_REFERRAL
+
+
+def score_claim(claim: dict[str, Any], handler: dict[str, Any]) -> dict[str, Any]:
+    """One claim of an evaluation: the agent's answer beside the handler's.
+
+    A claim the agent didn't decide counts as a referral.
+    """
+    agent = {"decision": claim["decision"] or "refer", "payout": claim["payout"] or 0}
+    return {
+        **claim,
+        **agent,
+        "handler_decision": handler["decision"],
+        "handler_payout": handler["payout"],
+        "right": agrees(agent, handler),
+        "mistake_cost": mistake_cost(agent, handler),
+    }
+
+
+def measures(claims: list[dict[str, Any]], cost: float) -> dict[str, float]:
+    """The scoreboard's measures for an evaluation's scored claims and model cost."""
+    count = len(claims) or 1
+    return {
+        "decision_accuracy": sum(c["decision"] == c["handler_decision"] for c in claims)
+        / count,
+        "accuracy": sum(c["right"] for c in claims) / count,
+        "cost_of_mistakes": sum(c["mistake_cost"] for c in claims),
+        "straight_through": sum(c["decision"] != "refer" for c in claims) / count,
+        "cost_per_claim": cost / count,
+        "seconds_per_claim": sum(c["seconds"] for c in claims) / count,
+    }
+
+
 def score(agent: dict[str, dict[str, Any]], handlers: list[dict[str, Any]]) -> str:
     """One line per claim, the agent's decision beside the handler's, then totals."""
     lines, agreed = [], 0

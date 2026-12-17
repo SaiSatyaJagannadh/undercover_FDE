@@ -72,17 +72,28 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
           <span className="mono">{money(claim.amount_claimed)}</span>.
         </p>
         <blockquote>{claim.story}</blockquote>
+        {claim.evaluation_id !== null && (
+          <p className="facts">
+            A copy worked in{" "}
+            <a href={`#/evaluations/${String(claim.evaluation_id)}`}>
+              evaluation {claim.evaluation_id}
+            </a>
+            . Nobody signs off an evaluation's copy.
+          </p>
+        )}
       </section>
       {claim.decision && <DecisionPanel decision={claim.decision} />}
-      {claim.status === "waiting_for_signoff" && claim.decision && (
-        <SignOff
-          claimId={claim.claim_id}
-          payout={claim.decision.payout}
-          onSignedOff={() => {
-            setRefresh((count) => count + 1);
-          }}
-        />
-      )}
+      {claim.status === "waiting_for_signoff" &&
+        claim.decision &&
+        claim.evaluation_id === null && (
+          <SignOff
+            claimId={claim.claim_id}
+            payout={claim.decision.payout}
+            onSignedOff={() => {
+              setRefresh((count) => count + 1);
+            }}
+          />
+        )}
       {(claim.steps.length > 0 || claim.status === "in_progress") && (
         <section className="panel">
           <h3>What the agent did</h3>

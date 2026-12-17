@@ -183,14 +183,14 @@ Build:
 
 Criteria:
 
-- [ ] A test of the measures against values worked out by hand for a four-claim evaluation:
+- [x] A test of the measures against values worked out by hand for a four-claim evaluation:
   - one right
   - one wrong amount
   - one wrongful decline
   - one not decided, counted as a referral
-- [ ] vitest: the scoreboard shows each measure, the evaluation view marks a miss and links the copy, and a copy's page has no sign-off form.
-- [ ] `npx playwright test` passes.
-- [ ] `npm run check` is green with `.env` moved out of the way.
+- [x] vitest: the scoreboard shows each measure, the evaluation view marks a miss and links the copy, and a copy's page has no sign-off form.
+- [x] `npx playwright test` passes.
+- [x] `npm run check` is green with `.env` moved out of the way.
 
 ## Phase 6: the live runs and the docs
 

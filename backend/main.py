@@ -12,7 +12,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
-from backend import agent_service, db, payout
+from backend import agent_service, db, payout, score
 
 INSTRUCTIONS = Path(__file__).parent / "instructions"
 DOCUMENTS = {
@@ -362,6 +362,58 @@ def start_evaluation(start: EvaluationStart) -> dict[str, Any]:
     return agent_service.start("/evaluations", start.model_dump())
 
 
+@app.get("/api/evaluations", operation_id="list_evaluations")
+def list_evaluations(conn: Conn) -> list[dict[str, Any]]:
+    """List the evaluations, newest first, with their scoreboard measures."""
+    found = rows(
+        conn,
+        "SELECT run_id FROM agent_runs WHERE kind = 'evaluation' ORDER BY run_id DESC",
+    )
+    return [
+        {
+            key: value
+            for key, value in get_evaluation(row["run_id"], conn).items()
+            if key != "claims"
+        }
+        for row in found
+    ]
+
+
+@app.get("/api/evaluations/{run_id}", operation_id="get_evaluation")
+def get_evaluation(run_id: int, conn: Conn) -> dict[str, Any]:
+    """Get an evaluation with each claim beside the handler's, and its measures."""
+    run = get_run(run_id, conn)
+    if run["kind"] != "evaluation":
+        raise HTTPException(404, f"There is no evaluation {run_id}")
+    labels = {
+        row["claim_id"]: row
+        for row in rows(
+            conn,
+            "SELECT claim_id, decision, payout FROM handler_decisions"
+            " WHERE dataset = :dataset",
+            dataset=run["dataset"],
+        )
+    }
+    claims = []
+    for claim in run["claims"]:
+        original = claim["claim_id"].removesuffix(f"-E{run_id}")
+        scored = score.score_claim(claim, labels[original])
+        claims.append({**scored, "original_id": original})
+    run_seconds = (
+        (
+            datetime.fromisoformat(run["finished_at"])
+            - datetime.fromisoformat(run["started_at"])
+        ).total_seconds()
+        if run["finished_at"]
+        else None
+    )
+    return {
+        **run,
+        "claims": claims,
+        "measures": {**score.measures(claims, run["cost"]), "run_seconds": run_seconds},
+    }
+
+
 @app.get("/api/dispatches/latest", operation_id="get_latest_dispatch")
 def get_latest_dispatch(conn: Conn) -> dict[str, Any] | None:
     """Get the latest dispatch with its claims, cost, time and summary, or null."""
@@ -461,7 +513,7 @@ def get_run(run_id: int, conn: Conn) -> dict[str, Any]:
     run = run_row(conn, run_id)
     claims = rows(
         conn,
-        "SELECT rc.claim_id, c.status, d.decision, d.payout, d.paid_amount,"
+        "SELECT rc.claim_id, c.status, d.decision, d.payout, d.paid_amount, d.reason,"
         " (SELECT SUM(cost) FROM model_calls m WHERE m.claim_id = rc.claim_id"
         "  AND m.run_id = rc.run_id) AS cost,"
         " (SELECT SUM(seconds) FROM work_spans w WHERE w.claim_id = rc.claim_id"

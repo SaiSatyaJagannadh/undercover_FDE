@@ -44,8 +44,10 @@ def stop_left_running() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    threading.Thread(target=stop_left_running, daemon=True).start()
+    stopping = threading.Thread(target=stop_left_running, daemon=True)
+    stopping.start()
     yield
+    stopping.join(timeout=5)
 
 
 app = FastAPI(title="UnderCover Agent", lifespan=lifespan)
