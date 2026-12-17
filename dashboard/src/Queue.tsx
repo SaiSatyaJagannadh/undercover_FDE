@@ -10,6 +10,7 @@ import {
 import { Approvals } from "./Approvals";
 import { Overview } from "./Overview";
 import { RunPanel } from "./RunPanel";
+import { StartRun } from "./StartRun";
 import { StatusLabel } from "./StatusLabel";
 
 export function Queue() {
@@ -22,12 +23,12 @@ export function Queue() {
     void getJson<ClaimSummary[]>("/api/claims").then(setClaims, () => {
       setFailed(true);
     });
-    void getJson<Run | null>("/api/runs/latest").then(setRun, () => {
+    void getJson<Run | null>("/api/dispatches/latest").then(setRun, () => {
       setRun(null);
     });
   }, [refresh]);
 
-  // The to-do list and the statuses change while a run works the queue.
+  // The dispatch and the statuses change while the claim agents work.
   useEffect(() => {
     const timer = setInterval(() => {
       setRefresh((count) => count + 1);
@@ -44,6 +45,14 @@ export function Queue() {
     <>
       <Overview claims={claims} run={run} />
       <Approvals claims={claims} />
+      <section className="panel">
+        <h2>Dispatch the queue</h2>
+        <p className="facts">
+          Works every claim in progress and every waiting claim, oldest
+          submitted first, with up to 25 claim agents at once.
+        </p>
+        <StartRun url="/api/dispatches" button="Start a dispatch" body={{}} />
+      </section>
       {run && <RunPanel run={run} />}
       <section className="panel">
         <h2>Claims queue</h2>

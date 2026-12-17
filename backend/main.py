@@ -1,8 +1,6 @@
 """The UnderCover backend."""
 
 import json
-import logging
-import os
 import re
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
@@ -10,12 +8,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
-from backend import db, payout
+from backend import agent_service, db, payout
 
 INSTRUCTIONS = Path(__file__).parent / "instructions"
 DOCUMENTS = {
@@ -24,8 +21,6 @@ DOCUMENTS = {
 }
 APPROVAL_LIMIT = payout.APPROVAL_LIMIT
 MAX_ATTEMPTS = 2
-AGENT_URL = "http://127.0.0.1:8002"
-log = logging.getLogger("undercover")
 
 
 class Step(BaseModel):
@@ -49,6 +44,10 @@ class SignOff(BaseModel):
 
 class Failure(BaseModel):
     reason: str
+
+
+class DispatchStart(BaseModel):
+    n: int = Field(ge=1, le=25, description="How many claim agents work at once")
 
 
 class RunSettings(BaseModel):
@@ -335,6 +334,51 @@ def new_run(conn: Connection, run: dict[str, Any], claims: list[str]) -> int:
     return run_id
 
 
+@app.post("/api/dispatches", operation_id="start_dispatch")
+def start_dispatch(start: DispatchStart) -> dict[str, Any]:
+    """Ask the agent's service to dispatch the queue with N claim agents at once."""
+    return agent_service.start("/dispatches", start.model_dump())
+
+
+@app.get("/api/dispatches/latest", operation_id="get_latest_dispatch")
+def get_latest_dispatch(conn: Conn) -> dict[str, Any] | None:
+    """Get the latest dispatch with its claims, cost, time and summary, or null."""
+    latest = one(
+        conn,
+        "SELECT run_id FROM agent_runs WHERE kind = 'dispatch'"
+        " ORDER BY run_id DESC LIMIT 1",
+    )
+    if latest is None:
+        return None
+    run = get_run(latest["run_id"], conn)
+    run["summary"] = None if run["status"] == "running" else summarize(run["claims"])
+    return run
+
+
+def summarize(claims: list[dict[str, Any]]) -> dict[str, Any]:
+    """What a finished dispatch did, counted from the records rather than a model."""
+    count = {
+        word: sum(claim["decision"] == word for claim in claims)
+        for word in ("approve", "decline", "refer")
+    }
+    return {
+        "approved": count["approve"],
+        "declined": count["decline"],
+        "referred": count["refer"],
+        "waiting_for_signoff": [
+            {"claim_id": claim["claim_id"], "payout": claim["payout"]}
+            for claim in claims
+            if claim["status"] == "waiting_for_signoff"
+        ],
+        "left_for_handler": [
+            claim["claim_id"] for claim in claims if claim["status"] == "needs_handler"
+        ],
+        "in_progress": [
+            claim["claim_id"] for claim in claims if claim["status"] == "in_progress"
+        ],
+    }
+
+
 @app.post("/api/runs/dispatches", operation_id="create_dispatch")
 def create_dispatch(settings: RunSettings, conn: Conn) -> dict[str, Any]:
     """Create a dispatch of the claims in progress or waiting, oldest first."""
@@ -536,15 +580,5 @@ def sign_off_claim(
     )
     set_status(conn, claim_id, "in_progress")
     # Runs after the sign-off is saved and the response is sent.
-    tasks.add_task(tell_the_agent, claim_id)
+    tasks.add_task(agent_service.resume, claim_id)
     return {"status": "in_progress"}
-
-
-def tell_the_agent(claim_id: str) -> None:
-    """Ask the agent's service to pick a signed-off claim back up."""
-    url = os.getenv("UNDERCOVER_AGENT", AGENT_URL)
-    try:
-        httpx.post(f"{url}/claims/{claim_id}/resume", timeout=5)
-    except httpx.HTTPError as error:
-        # The sign-off stands; the next run of the agent picks the claim up.
-        log.warning("The agent's service could not be reached: %s", error)

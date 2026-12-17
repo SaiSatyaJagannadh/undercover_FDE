@@ -1,0 +1,40 @@
+"""The backend's calls to the agent's service, which works claims and runs.
+
+The dashboard reaches the service only through these calls.
+"""
+
+import logging
+import os
+from typing import Any
+
+import httpx
+from fastapi import HTTPException
+
+AGENT_URL = "http://127.0.0.1:8002"
+log = logging.getLogger("undercover")
+
+
+def post(path: str, body: dict[str, Any] | None = None) -> httpx.Response:
+    url = os.getenv("UNDERCOVER_AGENT", AGENT_URL)
+    return httpx.post(f"{url}{path}", json=body, timeout=5)
+
+
+def resume(claim_id: str) -> None:
+    """Ask the agent's service to pick a signed-off claim back up."""
+    try:
+        post(f"/claims/{claim_id}/resume")
+    except httpx.HTTPError as error:
+        # The sign-off stands; the next dispatch picks the claim up.
+        log.warning("The agent's service could not be reached: %s", error)
+
+
+def start(path: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Ask the service to start a dispatch or evaluation, relaying a refusal."""
+    try:
+        response = post(path, body)
+    except httpx.HTTPError as error:
+        raise HTTPException(503, "The agent's service isn't running") from error
+    if response.status_code == httpx.codes.CONFLICT:
+        raise HTTPException(409, response.json()["detail"])
+    response.raise_for_status()
+    return response.json()

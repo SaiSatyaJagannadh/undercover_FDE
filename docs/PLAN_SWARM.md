@@ -119,21 +119,21 @@ Build:
 
 Criteria:
 
-- [ ] Service tests:
+- [x] Service tests:
   - A second start while one runs gets 409.
   - The background dispatch finishes and releases the lock.
   - On startup, a running run is marked stopped.
-- [ ] Backend tests:
+- [x] Backend tests:
   - `start_dispatch` with the service down gives 503.
   - It relays a 409.
   - The summary's counts, held payouts and claims left for a handler match the records.
   - A dispatch's cost and time are its own: two runs, each with its own totals, a failed attempt's model calls included.
-- [ ] vitest:
+- [x] vitest:
   - The control sends N.
   - The panel lists the claims and shows the summary, cost and time.
   - A refused start shows its message.
-- [ ] `npx playwright test e2e/run.spec.ts` passes.
-- [ ] `npm run check` is green.
+- [x] `npx playwright test e2e/run.spec.ts` passes.
+- [x] `npm run check` is green.
 
 ## Phase 4: evaluations
 

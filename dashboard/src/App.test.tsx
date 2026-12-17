@@ -1,22 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { Claim, ClaimSummary, Decision, Policy, Run } from "./api";
-
-const summary: ClaimSummary = {
-  claim_id: "CLM-1001",
-  summary: "Flight home canceled",
-  claim_type: "trip_delay",
-  amount_claimed: 420,
-  submitted_on: "2026-06-24",
-  status: "decided",
-  decision: "approve",
-  payout: 420,
-  paid_amount: 420,
-  reason: "Delay of 14 hours, covered under section 3.",
-  started_at: "2026-12-09T03:15:10+00:00",
-  decided_at: "2026-12-09T03:16:22+00:00",
-};
+import type { Claim, Decision, Policy } from "./api";
+import { run, stubApi, summary } from "./testing";
 
 const decision: Decision = {
   decision: "approve",
@@ -65,19 +51,6 @@ const policy: Policy = {
   },
   travelers: ["Maya Patel"],
 };
-
-export function stubApi(routes: Record<string, unknown>) {
-  const fetchMock = vi.fn((url: string) => {
-    const body = routes[url];
-    return Promise.resolve(
-      body === undefined
-        ? new Response("{}", { status: 404 })
-        : new Response(JSON.stringify(body)),
-    );
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
-}
 
 beforeEach(() => {
   window.location.hash = "";
@@ -188,9 +161,14 @@ it("says when a sign-off is refused", async () => {
   stubApi({ "/api/claims/CLM-1001": waiting, "/api/handlers": handlers });
   window.location.hash = "#/claims/CLM-1001";
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Approve and sign off" }),
-  );
+  const button = await screen.findByRole("button", {
+    name: "Approve and sign off",
+  });
+  // The button waits for the handlers to load.
+  await vi.waitFor(() => {
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+  fireEvent.click(button);
   expect(await screen.findByRole("alert")).toBeDefined();
 });
 
@@ -222,82 +200,12 @@ it("shows the agent's steps as they arrive", async () => {
   vi.useRealTimers();
 });
 
-it("shows the instructions", async () => {
-  stubApi({
-    "/api/instructions": {
-      queue: "You run the queue.",
-      claim: "You are a claims handler.",
-    },
-  });
+it("shows the claim agent's instructions", async () => {
+  stubApi({ "/api/instructions": { claim: "You are a claims handler." } });
   window.location.hash = "#/instructions";
   render(<App />);
-  expect(await screen.findByText("You run the queue.")).toBeDefined();
-  expect(screen.getByText("You are a claims handler.")).toBeDefined();
-});
-
-const run: Run = {
-  run_id: 1,
-  cap: 5,
-  started_at: "2026-12-08T10:00:00+00:00",
-  finished_at: null,
-  summary: null,
-  todos: [
-    {
-      claim_id: "CLM-1001",
-      text: "Decide the delay claim",
-      status: "completed",
-    },
-    {
-      claim_id: "CLM-1002",
-      text: "Decide the bag claim",
-      status: "in_progress",
-    },
-    {
-      claim_id: "CLM-1003",
-      text: "Decide the medical claim",
-      status: "pending",
-    },
-    {
-      claim_id: "CLM-1004",
-      text: "Decide the late bag claim",
-      status: "left_for_handler",
-    },
-  ],
-};
-
-it("shows the agent's to-do list on the queue", async () => {
-  stubApi({ "/api/claims": [summary], "/api/runs/latest": run });
-  render(<App />);
-  expect(await screen.findByText("Decide the bag claim")).toBeDefined();
-  expect(screen.getByText("Done")).toBeDefined();
-  expect(screen.getByText("To do")).toBeDefined();
-  expect(screen.getAllByText("In progress")).toHaveLength(1);
-  expect(screen.getAllByText("Left for a handler")).toHaveLength(2);
-  expect(screen.getByText(/Working: 3 of 4 started/)).toBeDefined();
-});
-
-it("shows a finished run's summary", async () => {
-  stubApi({
-    "/api/claims": [{ ...summary, status: "needs_handler" }],
-    "/api/runs/latest": {
-      ...run,
-      todos: [],
-      finished_at: "2026-12-08T10:05:00+00:00",
-      summary: "Four claims worked.",
-    },
-  });
-  render(<App />);
-  expect(await screen.findByText("Four claims worked.")).toBeDefined();
-  expect(screen.getByText(/Finished/)).toBeDefined();
-  expect(screen.getByText("The agent is planning its work.")).toBeDefined();
-  expect(screen.getAllByText("Left for a handler")).toHaveLength(2);
-});
-
-it("shows no to-do list before the first run", async () => {
-  stubApi({ "/api/claims": [summary], "/api/runs/latest": null });
-  render(<App />);
-  await screen.findByText("Flight home canceled");
-  expect(screen.queryByText("The agent's to-do list")).toBeNull();
+  expect(await screen.findByText("You are a claims handler.")).toBeDefined();
+  expect(screen.getByText("The claim agent's instructions")).toBeDefined();
 });
 
 it("shows the sections the agent read", async () => {
@@ -349,11 +257,11 @@ it("shows the overview of the queue", async () => {
         paid_amount: null,
       },
     ],
-    "/api/runs/latest": null,
+    "/api/dispatches/latest": null,
   });
   render(<App />);
   expect(await screen.findByText("The agent is idle")).toBeDefined();
-  expect(screen.getByText(/No runs yet/)).toBeDefined();
+  expect(screen.getByText(/No dispatches yet/)).toBeDefined();
   expect(tile("New claims")).toContain("1");
   expect(tile("Worked by the agent")).toContain("3of 4 claims");
   expect(tile("Approved")).toContain("$420.00 paid");
@@ -371,24 +279,30 @@ it("says what the agent is working on", async () => {
         decision: null,
       },
     ],
-    "/api/runs/latest": run,
+    "/api/dispatches/latest": run,
   });
   render(<App />);
   expect(await screen.findByText(/The agent is working/)).toBeDefined();
   expect(screen.getByRole("status").textContent).toContain(
     "The agent is working on CLM-1002",
   );
-  expect(screen.getByText("2 of 4 claims done in this run")).toBeDefined();
+  expect(screen.getByText("2 of 4 claims done in this dispatch")).toBeDefined();
 });
 
-it("says when the last run finished", async () => {
+it("says when the last dispatch finished", async () => {
   stubApi({
     "/api/claims": [summary],
-    "/api/runs/latest": { ...run, finished_at: "2026-12-09T03:16:16+00:00" },
+    "/api/dispatches/latest": {
+      ...run,
+      status: "finished",
+      finished_at: "2026-12-09T03:16:16+00:00",
+    },
   });
   render(<App />);
   expect(
-    await screen.findByText(/Last run finished 2026-12-09 03:16 UTC and took/),
+    await screen.findByText(
+      /Last dispatch finished 2026-12-09 03:16 UTC and took/,
+    ),
   ).toBeDefined();
 });
 
@@ -408,7 +322,10 @@ it("shows each decision's reason and how long it took", async () => {
         started_at: "2026-12-09T03:19:15+00:00",
       },
     ],
-    "/api/runs/latest": { ...run, started_at: "2026-12-09T03:17:00+00:00" },
+    "/api/dispatches/latest": {
+      ...run,
+      started_at: "2026-12-09T03:17:00+00:00",
+    },
   });
   render(<App />);
   expect(
@@ -416,7 +333,9 @@ it("shows each decision's reason and how long it took", async () => {
   ).toBeDefined();
   expect(screen.getByText("1m 12s")).toBeDefined();
   expect(screen.getByText("working 45s")).toBeDefined();
-  expect(screen.getByText(/this run has been going for 3m 0s/)).toBeDefined();
+  expect(
+    screen.getByText(/this dispatch has been going for 3m 0s/),
+  ).toBeDefined();
   vi.useRealTimers();
 });
 
@@ -433,7 +352,7 @@ it("reviews and approves a payout from the queue page", async () => {
         reason: "Covered under section 7, less the $50 deductible.",
       },
     ],
-    "/api/runs/latest": null,
+    "/api/dispatches/latest": null,
     "/api/handlers": handlers,
     "/api/claims/CLM-1003/sign-off": { status: "paid" },
   });
@@ -443,9 +362,13 @@ it("reviews and approves a payout from the queue page", async () => {
   const dialog = screen.getByRole("dialog");
   expect(dialog.textContent).toContain("Why it needs your approval");
   expect(dialog.textContent).toContain("less the $50 deductible");
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Approve and sign off" }),
-  );
+  const button = await screen.findByRole("button", {
+    name: "Approve and sign off",
+  });
+  await vi.waitFor(() => {
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+  fireEvent.click(button);
   await vi.waitFor(() => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });

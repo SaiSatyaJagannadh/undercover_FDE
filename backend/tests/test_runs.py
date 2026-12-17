@@ -1,6 +1,8 @@
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from backend import agent_service
 from backend.main import app
 
 
@@ -155,3 +157,71 @@ def test_the_queue_shows_timing_and_reason(client):
     first = client.get("/api/claims").json()[0]
     assert first["reason"] == "Not covered."
     assert first["decided_at"] >= first["started_at"]
+
+
+def test_starting_a_dispatch_needs_the_agents_service(client):
+    refused = client.post("/api/dispatches", json={"n": 3})
+    assert refused.status_code == 503
+    assert refused.json()["detail"] == "The agent's service isn't running"
+
+
+def test_starting_a_dispatch_passes_n_and_relays_a_refusal(client, monkeypatch):
+    calls = []
+
+    def service(path, body=None):
+        calls.append((path, body))
+        request = httpx.Request("POST", f"http://agent{path}")
+        if len(calls) > 1:
+            return httpx.Response(
+                409, json={"detail": "A dispatch is running"}, request=request
+            )
+        return httpx.Response(200, json={"status": "starting"}, request=request)
+
+    monkeypatch.setattr(agent_service, "post", service)
+    assert client.post("/api/dispatches", json={"n": 5}).json() == {
+        "status": "starting"
+    }
+    refused = client.post("/api/dispatches", json={"n": 5})
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        "A dispatch is running",
+    )
+    assert calls[0] == ("/dispatches", {"n": 5})
+
+
+def decide(client, claim_id, decision, payout):
+    client.post(f"/api/claims/{claim_id}/start")
+    client.post(
+        f"/api/claims/{claim_id}/decision",
+        json={
+            "decision": decision,
+            "payout": payout,
+            "reason": "x",
+            "policy_section": "3",
+        },
+    )
+
+
+def test_a_finished_dispatch_is_summed_up_from_the_records(client):
+    assert client.get("/api/dispatches/latest").json() is None
+    run_id = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    assert client.get("/api/dispatches/latest").json()["summary"] is None
+    decide(client, "CLM-1001", "approve", 420)
+    decide(client, "CLM-1002", "approve", 1500)
+    decide(client, "CLM-1003", "decline", 0)
+    decide(client, "CLM-1004", "refer", 0)
+    client.post("/api/claims/CLM-1005/start")
+    fail(client, "CLM-1005")
+    client.post("/api/claims/CLM-1005/start")
+    fail(client, "CLM-1005")
+    client.post("/api/claims/CLM-1006/start")
+    client.post(f"/api/runs/{run_id}/finish")
+    summary = client.get("/api/dispatches/latest").json()["summary"]
+    assert summary == {
+        "approved": 2,
+        "declined": 1,
+        "referred": 1,
+        "waiting_for_signoff": [{"claim_id": "CLM-1002", "payout": 1500.0}],
+        "left_for_handler": ["CLM-1005"],
+        "in_progress": ["CLM-1006"],
+    }

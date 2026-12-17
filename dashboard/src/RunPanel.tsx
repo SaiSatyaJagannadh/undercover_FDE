@@ -1,47 +1,104 @@
-import type { Run, Status, TodoStatus } from "./api";
-
-const TODO_LABELS: Record<TodoStatus, [string, Status]> = {
-  pending: ["To do", "waiting"],
-  in_progress: ["In progress", "in_progress"],
-  completed: ["Done", "decided"],
-  left_for_handler: ["Left for a handler", "needs_handler"],
-};
+import {
+  cost,
+  duration,
+  label,
+  money,
+  seconds,
+  when,
+  type Run,
+  type RunSummary,
+} from "./api";
+import { StatusLabel } from "./StatusLabel";
 
 export function RunPanel({ run }: Readonly<{ run: Run }>) {
-  const done = run.todos.filter((todo) => todo.status !== "pending").length;
   return (
     <section className="panel">
-      <h2>The agent's to-do list</h2>
+      <h2>The latest dispatch</h2>
       <p className="facts">
-        Run {run.run_id}, started {run.started_at}, capped at {run.cap} claims.{" "}
-        {run.finished_at
-          ? `Finished ${run.finished_at}.`
-          : `Working: ${String(done)} of ${String(run.todos.length)} started.`}
+        Dispatch {run.run_id}: {run.n} claim agents at once on{" "}
+        <span className="mono">{run.model}</span>, started{" "}
+        {when(run.started_at)}. {progress(run)}
       </p>
-      {run.todos.length === 0 ? (
-        <p>The agent is planning its work.</p>
+      <p className="facts">
+        Model cost <span className="mono">{cost(run.cost)}</span>. Agent time{" "}
+        <span className="mono">{seconds(run.seconds)}</span> across its claims
+        {run.finished_at &&
+          `, in ${duration(run.started_at, run.finished_at)} from start to finish`}
+        .
+      </p>
+      {run.summary && <Summary summary={run.summary} />}
+      {run.claims.length === 0 ? (
+        <p>There were no claims to work.</p>
       ) : (
-        <ol className="todos">
-          {run.todos.map((todo) => {
-            const [text, status] = TODO_LABELS[todo.status];
-            return (
-              <li key={todo.claim_id}>
-                <span className={`status status-${status}`}>{text}</span>
-                <a className="mono" href={`#/claims/${todo.claim_id}`}>
-                  {todo.claim_id}
-                </a>
-                <span>{todo.text}</span>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-      {run.summary && (
-        <>
-          <h3>Summary</h3>
-          <p className="summary">{run.summary}</p>
-        </>
+        <table>
+          <thead>
+            <tr>
+              <th>Claim</th>
+              <th>Status</th>
+              <th>Decision</th>
+              <th className="number">Payout</th>
+              <th className="number">Cost</th>
+              <th className="number">Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {run.claims.map((claim) => (
+              <tr key={claim.claim_id}>
+                <td className="mono">
+                  <a href={`#/claims/${claim.claim_id}`}>{claim.claim_id}</a>
+                </td>
+                <td>
+                  <StatusLabel status={claim.status} />
+                </td>
+                <td>{claim.decision && label(claim.decision)}</td>
+                <td className="number">
+                  {claim.payout === null ? "" : money(claim.payout)}
+                </td>
+                <td className="number mono">{cost(claim.cost)}</td>
+                <td className="number">{seconds(claim.seconds)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </section>
+  );
+}
+
+function progress(run: Run): string {
+  if (run.status === "stopped") return "It stopped partway.";
+  if (run.status === "finished") return "Finished.";
+  const done = run.claims.filter(
+    (claim) => !["waiting", "in_progress"].includes(claim.status),
+  ).length;
+  return `Working: ${String(done)} of ${String(run.claims.length)} claims done.`;
+}
+
+function Summary({ summary }: Readonly<{ summary: RunSummary }>) {
+  return (
+    <div className="summary">
+      <p>
+        {summary.approved} approved, {summary.declined} declined,{" "}
+        {summary.referred} referred.
+      </p>
+      {summary.waiting_for_signoff.length > 0 && (
+        <p>
+          Waiting for sign-off:{" "}
+          {summary.waiting_for_signoff
+            .map((held) => `${held.claim_id} ${money(held.payout)}`)
+            .join(", ")}
+          .
+        </p>
+      )}
+      {summary.left_for_handler.length > 0 && (
+        <p>Left for a handler: {summary.left_for_handler.join(", ")}.</p>
+      )}
+      {summary.in_progress.length > 0 && (
+        <p>
+          Still in progress, for the next dispatch:{" "}
+          {summary.in_progress.join(", ")}.
+        </p>
+      )}
+    </div>
   );
 }

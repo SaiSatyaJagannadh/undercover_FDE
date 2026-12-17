@@ -1,35 +1,53 @@
 import { expect, test } from "@playwright/test";
-import { E2E_BACKEND } from "../playwright.config";
+import { E2E_AGENT, E2E_BACKEND } from "../playwright.config";
 
-test("the queue page shows the agent's to-do list", async ({
+test("starting a dispatch reaches the agent's service with N", async ({
   page,
   request,
 }) => {
-  const started = await request.post(`${E2E_BACKEND}/api/runs`, {
-    data: { cap: 2 },
+  await page.goto("/");
+  await page.getByLabel("Claim agents at once").fill("7");
+  await page.getByRole("button", { name: "Start a dispatch" }).click();
+  await expect(page.getByText("Started.")).toBeVisible();
+  const calls = await request.get(`${E2E_AGENT}/calls`);
+  expect(await calls.json()).toContain('/dispatches {"n":7}');
+});
+
+test("the queue page shows the latest dispatch and its summary", async ({
+  page,
+  request,
+}) => {
+  const settings = {
+    n: 3,
+    model: "openai/gpt-6-luna",
+    reasoning_effort: "low",
+  };
+  const created = await request.post(`${E2E_BACKEND}/api/runs/dispatches`, {
+    data: settings,
   });
-  const { run_id } = (await started.json()) as { run_id: number };
-  await request.put(`${E2E_BACKEND}/api/runs/${String(run_id)}/todos`, {
-    data: {
-      todos: [
-        {
-          claim_id: "CLM-1003",
-          text: "Decide the medical claim",
-          status: "completed",
-        },
-        {
-          claim_id: "CLM-1005",
-          text: "Decide the passport claim",
-          status: "pending",
-        },
-      ],
-    },
+  const { run_id, claims } = (await created.json()) as {
+    run_id: number;
+    claims: { claim_id: string }[];
+  };
+  const first = claims[0].claim_id;
+  await request.post(`${E2E_BACKEND}/api/claims/${first}/start`);
+  await request.post(`${E2E_BACKEND}/api/claims/${first}/model-calls`, {
+    data: { run_id, input_tokens: 900, output_tokens: 40, cost: 0.0125 },
   });
   await page.goto("/");
-  await expect(page.getByText("The agent's to-do list")).toBeVisible();
-  await expect(page.getByText("Decide the passport claim")).toBeVisible();
-  await request.post(`${E2E_BACKEND}/api/runs/${String(run_id)}/finish`, {
-    data: { summary: "One claim decided." },
+  await expect(page.getByText("The latest dispatch")).toBeVisible();
+  await expect(page.getByText(/Working: 0 of \d+ claims done/)).toBeVisible();
+  await request.post(`${E2E_BACKEND}/api/claims/${first}/decision`, {
+    data: {
+      decision: "decline",
+      payout: 0,
+      reason: "Not covered.",
+      policy_section: "9",
+    },
   });
-  await expect(page.getByText("One claim decided.")).toBeVisible();
+  await request.post(`${E2E_BACKEND}/api/runs/${String(run_id)}/finish`);
+  await expect(
+    page.getByText(/approved, 1 declined, 0 referred/),
+  ).toBeVisible();
+  await expect(page.getByText("$0.0125").first()).toBeVisible();
 });

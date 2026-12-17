@@ -109,22 +109,67 @@ export const STATUS_LABELS: Record<Status, string> = {
   needs_handler: "Left for a handler",
 };
 
-export type TodoStatus =
-  "pending" | "in_progress" | "completed" | "left_for_handler";
-
-export interface Todo {
+export interface RunClaim {
   claim_id: string;
-  text: string;
-  status: TodoStatus;
+  status: Status;
+  decision: string | null;
+  payout: number | null;
+  paid_amount: number | null;
+  cost: number;
+  seconds: number;
+  started_at: string | null;
+}
+
+export interface RunSummary {
+  approved: number;
+  declined: number;
+  referred: number;
+  waiting_for_signoff: { claim_id: string; payout: number }[];
+  left_for_handler: string[];
+  in_progress: string[];
 }
 
 export interface Run {
   run_id: number;
-  cap: number;
+  kind: "dispatch" | "evaluation";
+  n: number;
+  dataset: string | null;
+  tiny: boolean;
+  model: string;
+  reasoning_effort: string;
+  status: "running" | "finished" | "stopped";
   started_at: string;
   finished_at: string | null;
-  summary: string | null;
-  todos: Todo[];
+  claims: RunClaim[];
+  cost: number;
+  seconds: number;
+  summary: RunSummary | null;
+}
+
+export function seconds(total: number): string {
+  const whole = Math.round(total);
+  const minutes = Math.floor(whole / 60);
+  return minutes
+    ? `${String(minutes)}m ${String(whole % 60)}s`
+    : `${String(whole)}s`;
+}
+
+export function cost(amount: number): string {
+  return `$${amount.toFixed(4)}`;
+}
+
+/** Post to the backend; a refusal comes back as its detail. */
+export async function post(url: string, body: unknown): Promise<string | null> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (response.ok) return null;
+  const refusal = (await response.json()) as { detail?: unknown };
+  return typeof refusal.detail === "string"
+    ? refusal.detail
+    : `The start was refused (${String(response.status)}).`;
 }
 
 export interface Handler {

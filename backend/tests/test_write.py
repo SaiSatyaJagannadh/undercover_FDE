@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from backend import db, main
+from backend import agent_service, db
 from backend.main import app
 
 CLAIM = "/api/claims/CLM-1001"
@@ -91,7 +91,7 @@ def test_over_the_limit_waits_for_sign_off(client):
 
 def test_a_sign_off_tells_the_agent(client, monkeypatch):
     calls = []
-    monkeypatch.setattr(main.httpx, "post", lambda url, **_: calls.append(url))
+    monkeypatch.setattr(agent_service.httpx, "post", lambda url, **_: calls.append(url))
     decide(client, payout=1250.0)
     sign_off(client)
     assert calls == ["http://127.0.0.1:1/claims/CLM-1001/resume"]

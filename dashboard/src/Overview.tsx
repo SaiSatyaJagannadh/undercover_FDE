@@ -84,14 +84,14 @@ function AgentStatus({
   run,
 }: Readonly<{ claims: ClaimSummary[]; run: Run | null }>) {
   const current = claims.find((claim) => claim.status === "in_progress");
-  const running = run !== null && !run.finished_at;
+  const running = run?.status === "running";
   if (running || current) {
     const done = running
-      ? run.todos.filter(
-          (t) => t.status === "completed" || t.status === "left_for_handler",
+      ? run.claims.filter(
+          (claim) => !["waiting", "in_progress"].includes(claim.status),
         ).length
       : 0;
-    const total = running ? Math.min(run.todos.length, run.cap) : 0;
+    const total = running ? run.claims.length : 0;
     return (
       <div className="agent-status working" role="status">
         <span className="pulse" />
@@ -110,14 +110,14 @@ function AgentStatus({
           </strong>
           {running && (
             <p className="facts">
-              Still working: this run has been going for{" "}
+              Still working: this dispatch has been going for{" "}
               {duration(run.started_at, null)}.
             </p>
           )}
           {total > 0 && (
             <>
               <p className="facts">
-                {done} of {total} claims done in this run
+                {done} of {total} claims done in this dispatch
               </p>
               <progress value={done} max={total} />
             </>
@@ -133,9 +133,9 @@ function AgentStatus({
         <strong>The agent is idle</strong>
         <p className="facts">
           {run?.finished_at
-            ? `Last run finished ${run.finished_at.replace("T", " ").slice(0, 16)} UTC and took ${duration(run.started_at, run.finished_at)}.`
-            : "No runs yet."}{" "}
-          Start one with <span className="mono">uv run -m agent --cap 5</span>.
+            ? `Last dispatch finished ${run.finished_at.replace("T", " ").slice(0, 16)} UTC and took ${duration(run.started_at, run.finished_at)}.`
+            : "No dispatches yet."}{" "}
+          Start one below.
         </p>
       </div>
     </div>

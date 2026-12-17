@@ -1,0 +1,85 @@
+import { vi } from "vitest";
+import type { ClaimSummary, Run } from "./api";
+
+export const summary: ClaimSummary = {
+  claim_id: "CLM-1001",
+  summary: "Flight home canceled",
+  claim_type: "trip_delay",
+  amount_claimed: 420,
+  submitted_on: "2026-06-24",
+  status: "decided",
+  decision: "approve",
+  payout: 420,
+  paid_amount: 420,
+  reason: "Delay of 14 hours, covered under section 3.",
+  started_at: "2026-12-09T03:15:10+00:00",
+  decided_at: "2026-12-09T03:16:22+00:00",
+};
+
+export function stubApi(routes: Record<string, unknown>) {
+  const fetchMock = vi.fn((url: string) => {
+    const body = routes[url];
+    return Promise.resolve(
+      body === undefined
+        ? new Response("{}", { status: 404 })
+        : new Response(JSON.stringify(body)),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const runClaim = {
+  status: "decided" as const,
+  decision: "approve",
+  payout: 420,
+  paid_amount: 420,
+  cost: 0.0123,
+  seconds: 42,
+  started_at: "2026-12-08T10:00:05+00:00",
+};
+
+export const run: Run = {
+  run_id: 1,
+  kind: "dispatch",
+  n: 3,
+  dataset: null,
+  tiny: false,
+  model: "openai/gpt-6-luna",
+  reasoning_effort: "low",
+  status: "running",
+  started_at: "2026-12-08T10:00:00+00:00",
+  finished_at: null,
+  cost: 0.0456,
+  seconds: 125,
+  summary: null,
+  claims: [
+    { ...runClaim, claim_id: "CLM-1001" },
+    {
+      ...runClaim,
+      claim_id: "CLM-1002",
+      status: "in_progress",
+      decision: null,
+      payout: null,
+      paid_amount: null,
+    },
+    {
+      ...runClaim,
+      claim_id: "CLM-1003",
+      status: "waiting",
+      decision: null,
+      payout: null,
+      paid_amount: null,
+      cost: 0,
+      seconds: 0,
+    },
+    {
+      ...runClaim,
+      claim_id: "CLM-1004",
+      status: "needs_handler",
+      decision: null,
+      payout: null,
+      paid_amount: null,
+    },
+  ],
+};
