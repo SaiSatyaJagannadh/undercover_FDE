@@ -393,6 +393,13 @@ def checkpointer() -> BaseCheckpointSaver:
     return PostgresSaver(pool(url))  # pyright: ignore[reportArgumentType]
 
 
+def forget(claim_id: str) -> None:
+    """Clear a claim's saved progress, on every thread it has had."""
+    saver = checkpointer()
+    for attempt in range(1, read_claim(claim_id)["attempts"] + 1):
+        saver.delete_thread(f"{claim_id}-{attempt}")
+
+
 # The claims this process is working, so a dispatch skips a claim being resumed.
 working: set[str] = set()
 working_lock = threading.Lock()

@@ -150,16 +150,16 @@ Build:
 
 Criteria:
 
-- [ ] A test of an evaluation on a stub model:
+- [x] A test of an evaluation on a stub model:
   - The queue's list is identical before and after.
   - The copies are decided.
   - A held approval counts as finished, and its saved thread is gone.
   - The run records its set, N, model and effort.
-- [ ] `get_claim` on a copy holds nothing from `handler_decisions`: no handler id, handler reason or reference.
-- [ ] A sign-off on a copy is refused.
-- [ ] A dispatch after an evaluation lists no copies.
-- [ ] An evaluation stopped partway shows as stopped after the service restarts.
-- [ ] `npm run check:python` is green.
+- [x] `get_claim` on a copy holds nothing from `handler_decisions`: no handler id, handler reason or reference.
+- [x] A sign-off on a copy is refused.
+- [x] A dispatch after an evaluation lists no copies.
+- [x] An evaluation stopped partway shows as stopped after the service restarts.
+- [x] `npm run check:python` is green.
 
 ## Phase 5: the scoreboard
 

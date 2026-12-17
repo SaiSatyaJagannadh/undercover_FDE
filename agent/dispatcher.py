@@ -88,11 +88,10 @@ def build() -> CompiledStateGraph:
 
 
 def work(run_id: int, n: int) -> list[str]:
-    """Work a run's claims with at most n claim agents at once, then finish it."""
+    """Work a run's claims with at most n claim agents at once."""
     result = build().invoke(
         {"run_id": run_id, "claims": [], "results": []}, {"max_concurrency": n}
     )
-    main.call("POST", f"/api/runs/{run_id}/finish")
     return result["results"]
 
 
@@ -105,4 +104,20 @@ def dispatch(n: int) -> int:
     """Dispatch every claim in progress or waiting, n at once; returns the run."""
     run = json.loads(main.call("POST", "/api/runs/dispatches", settings(n)))
     work(run["run_id"], n)
+    main.call("POST", f"/api/runs/{run['run_id']}/finish")
+    return run["run_id"]
+
+
+def evaluate(n: int, dataset: str, tiny: bool) -> int:
+    """Work copies of a labelled set, n at once; returns the evaluation.
+
+    Nobody signs off a copy, so an approval held for sign-off counts as finished
+    and its saved progress is cleared.
+    """
+    body = {**settings(n), "dataset": dataset, "tiny": tiny}
+    run = json.loads(main.call("POST", "/api/runs/evaluations", body))
+    work(run["run_id"], n)
+    for claim in run["claims"]:
+        main.forget(claim["claim_id"])
+    main.call("POST", f"/api/runs/{run['run_id']}/finish")
     return run["run_id"]

@@ -1,10 +1,12 @@
 import time
 
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from agent import main, service
 from agent.tests.conftest import ClaimModel, script, stub
 from agent.tests.test_dispatcher import only
+from backend import db
 
 
 def test_a_resume_pays_the_signed_off_claim(api, monkeypatch):
@@ -50,3 +52,18 @@ def test_the_service_stops_a_run_left_running_when_it_starts(api):
                 break
             time.sleep(0.05)
     assert api.get(f"/api/runs/{run_id}").json()["status"] == "stopped"
+
+
+def test_an_evaluation_starts_in_the_background(api, monkeypatch):
+    monkeypatch.setattr(main, "model", ClaimModel)
+    with TestClient(service.app) as agent:
+        body = {"n": 5, "dataset": "held_out", "tiny": True}
+        assert agent.post("/evaluations", json=body).json() == {"status": "starting"}
+    with db.connect() as conn:
+        run = conn.execute(text("SELECT * FROM agent_runs")).mappings().one()
+    assert (run["kind"], run["dataset"], run["status"]) == (
+        "evaluation",
+        "held_out",
+        "finished",
+    )
+    assert not service.running.locked()

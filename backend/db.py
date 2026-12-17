@@ -1,5 +1,8 @@
 """The UnderCover database: Supabase when DATABASE_URL is set, SQLite otherwise.
 
+The handlers' decisions from data/evals/ are stored for the scoring only: no claim
+operation reads them, and the agent never sees them.
+
 Queries are SQLAlchemy Core text, written once for both. On Postgres our tables,
 the agent's checkpoints included, live in the undercover schema, set as the
 connection's search_path, so the queries need no schema name.
@@ -45,6 +48,8 @@ Table(
     Column("record", Text),
     Column("attempts", Integer, server_default="0"),
     Column("started_at", Text),
+    # Set on an evaluation's copy of a claim, which never shows in the queue.
+    Column("evaluation_id", Integer),
 )
 for name, key in [
     ("policies", "policy_id"),
@@ -116,10 +121,31 @@ Table(
     Column("seconds", Double),
 )
 
+# The labelled sets, kept out of the queue, and the handlers' decisions on them,
+# read only by the scoring.
+Table(
+    "eval_claims",
+    metadata,
+    Column("claim_id", Text, primary_key=True),
+    Column("dataset", Text),
+    Column("position", Integer),
+    Column("tiny", Integer),
+    Column("record", Text),
+)
+Table(
+    "handler_decisions",
+    metadata,
+    Column("claim_id", Text, primary_key=True),
+    Column("dataset", Text),
+    Column("decision", Text),
+    Column("payout", Double),
+)
+
 # Columns added since a table was first made, so older SQLite files keep their data.
 ADDED_COLUMNS = [
     ("claims", "attempts INTEGER DEFAULT 0"),
     ("claims", "started_at TEXT"),
+    ("claims", "evaluation_id INTEGER"),
 ]
 
 
@@ -178,6 +204,8 @@ def init() -> None:
         metadata.create_all(conn)
         if conn.execute(text("SELECT COUNT(*) FROM claims")).scalar() == 0:
             seed(conn)
+        if conn.execute(text("SELECT COUNT(*) FROM eval_claims")).scalar() == 0:
+            seed_evaluations(conn)
 
 
 def reset(conn: Connection) -> None:
@@ -201,8 +229,49 @@ def add_columns(conn: Connection) -> None:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column}"))
 
 
+def seed_evaluations(conn: Connection) -> None:
+    """Store the two labelled sets and the handlers' decisions on them.
+
+    The evaluation set is the queue's 25 claims; the held-out set is 25 more.
+    """
+    for dataset, claims, decisions in [
+        ("evaluation", "claims.json", "evals/decisions.json"),
+        ("held_out", "evals/held_out_claims.json", "evals/held_out_decisions.json"),
+    ]:
+        labels = {d["claim_id"]: d for d in load(decisions)}
+        conn.execute(
+            text(
+                "INSERT INTO eval_claims (claim_id, dataset, position, tiny, record)"
+                " VALUES (:claim_id, :dataset, :position, :tiny, :record)"
+            ),
+            [
+                {
+                    "claim_id": c["claim_id"],
+                    "dataset": dataset,
+                    "position": i,
+                    "tiny": int(labels[c["claim_id"]]["tiny"]),
+                    "record": json.dumps(c),
+                }
+                for i, c in enumerate(load(claims))
+            ],
+        )
+        conn.execute(
+            text(
+                "INSERT INTO handler_decisions (claim_id, dataset, decision, payout)"
+                " VALUES (:claim_id, :dataset, :decision, :payout)"
+            ),
+            [
+                {
+                    "dataset": dataset,
+                    **{k: d[k] for k in ("claim_id", "decision", "payout")},
+                }
+                for d in labels.values()
+            ],
+        )
+
+
 def seed(conn: Connection) -> None:
-    """Fill the empty tables with the records in data/, leaving out the evals."""
+    """Fill the empty tables with the records in data/."""
     conn.execute(
         text(
             "INSERT INTO claims (claim_id, position, status, record, attempts)"

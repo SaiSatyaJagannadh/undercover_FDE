@@ -56,6 +56,16 @@ class RunSettings(BaseModel):
     reasoning_effort: str = Field(description="low, or none for MODEL_NAME's model")
 
 
+class EvaluationStart(DispatchStart):
+    dataset: Literal["evaluation", "held_out"]
+    tiny: bool = Field(description="Only the set's five tiny claims")
+
+
+class EvaluationSettings(RunSettings):
+    dataset: Literal["evaluation", "held_out"]
+    tiny: bool
+
+
 class ModelCall(BaseModel):
     run_id: int | None = Field(description="The dispatch or evaluation, or null")
     input_tokens: int
@@ -150,7 +160,7 @@ def list_claims(conn: Conn) -> list[dict[str, Any]]:
         " d.decided_at, COALESCE(c.started_at,"
         " (SELECT MIN(at) FROM steps s WHERE s.claim_id = c.claim_id)) AS started_at"
         " FROM claims c LEFT JOIN decisions d ON d.claim_id = c.claim_id"
-        " ORDER BY c.position",
+        " WHERE c.evaluation_id IS NULL ORDER BY c.position",
     )
     claims = []
     for row in queue:
@@ -179,7 +189,9 @@ def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
     """Get one claim in full, with its status, decision and the agent's steps."""
     claim = record(conn, "claims", "claim_id", claim_id)
     row = one(
-        conn, "SELECT status, attempts FROM claims WHERE claim_id = :id", id=claim_id
+        conn,
+        "SELECT status, attempts, evaluation_id FROM claims WHERE claim_id = :id",
+        id=claim_id,
     )
     status = row["status"] if row else "waiting"
     steps = rows(
@@ -191,6 +203,7 @@ def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
         **claim,
         "status": status,
         "attempts": row["attempts"] if row else 0,
+        "evaluation_id": row["evaluation_id"] if row else None,
         "decision": decision_of(conn, claim_id),
         "steps": steps,
     }
@@ -310,9 +323,9 @@ def add_step(conn: Connection, claim_id: str, step: str) -> None:
     )
 
 
-def new_run(conn: Connection, run: dict[str, Any], claims: list[str]) -> int:
-    """Record a run (its kind, set and settings) with its claims, in order."""
-    run_id = conn.execute(
+def new_run(conn: Connection, run: dict[str, Any]) -> int:
+    """Record a run: its kind, set and settings."""
+    return conn.execute(
         text(
             "INSERT INTO agent_runs (kind, n, dataset, tiny, model, reasoning_effort,"
             " status, started_at) VALUES (:kind, :n, :dataset, :tiny, :model,"
@@ -320,6 +333,10 @@ def new_run(conn: Connection, run: dict[str, Any], claims: list[str]) -> int:
         ),
         {"at": now(), **run},
     ).scalar_one()
+
+
+def add_run_claims(conn: Connection, run_id: int, claims: list[str]) -> None:
+    """Record a run's claims, in order."""
     if claims:
         conn.execute(
             text(
@@ -331,13 +348,18 @@ def new_run(conn: Connection, run: dict[str, Any], claims: list[str]) -> int:
                 for i, claim_id in enumerate(claims)
             ],
         )
-    return run_id
 
 
 @app.post("/api/dispatches", operation_id="start_dispatch")
 def start_dispatch(start: DispatchStart) -> dict[str, Any]:
     """Ask the agent's service to dispatch the queue with N claim agents at once."""
     return agent_service.start("/dispatches", start.model_dump())
+
+
+@app.post("/api/evaluations", operation_id="start_evaluation")
+def start_evaluation(start: EvaluationStart) -> dict[str, Any]:
+    """Ask the agent's service to evaluate a labelled set with N claim agents."""
+    return agent_service.start("/evaluations", start.model_dump())
 
 
 @app.get("/api/dispatches/latest", operation_id="get_latest_dispatch")
@@ -384,14 +406,45 @@ def create_dispatch(settings: RunSettings, conn: Conn) -> dict[str, Any]:
     """Create a dispatch of the claims in progress or waiting, oldest first."""
     found = rows(
         conn,
-        "SELECT claim_id, record FROM claims WHERE status IN ('in_progress', 'waiting')"
-        " ORDER BY position",
+        "SELECT claim_id, record FROM claims WHERE evaluation_id IS NULL"
+        " AND status IN ('in_progress', 'waiting') ORDER BY position",
     )
     oldest_first = sorted(
         found, key=lambda row: json.loads(row["record"])["submitted_on"]
     )
     run = {"kind": "dispatch", "dataset": None, "tiny": 0, **settings.model_dump()}
-    run_id = new_run(conn, run, [row["claim_id"] for row in oldest_first])
+    run_id = new_run(conn, run)
+    add_run_claims(conn, run_id, [row["claim_id"] for row in oldest_first])
+    return get_run(run_id, conn)
+
+
+@app.post("/api/runs/evaluations", operation_id="create_evaluation")
+def create_evaluation(settings: EvaluationSettings, conn: Conn) -> dict[str, Any]:
+    """Create an evaluation: a copy of each claim in the set, out of the queue."""
+    run_id = new_run(conn, {"kind": "evaluation", **settings.model_dump()})
+    originals = rows(
+        conn,
+        "SELECT claim_id, record FROM eval_claims WHERE dataset = :dataset"
+        " AND (tiny = 1 OR :tiny = 0) ORDER BY position",
+        dataset=settings.dataset,
+        tiny=int(settings.tiny),
+    )
+    copies = []
+    for position, original in enumerate(originals):
+        copy_id = f"{original['claim_id']}-E{run_id}"
+        claim = {**json.loads(original["record"]), "claim_id": copy_id}
+        claim.pop("status", None)
+        run_sql(
+            conn,
+            "INSERT INTO claims (claim_id, position, status, record, attempts,"
+            " evaluation_id) VALUES (:id, :position, 'waiting', :record, 0, :run_id)",
+            id=copy_id,
+            position=position,
+            record=json.dumps(claim),
+            run_id=run_id,
+        )
+        copies.append(copy_id)
+    add_run_claims(conn, run_id, copies)
     return get_run(run_id, conn)
 
 
@@ -567,6 +620,12 @@ def sign_off_claim(
     """Sign off an approval over the limit; the agent picks the claim up and pays."""
     if status_of(conn, claim_id) != "waiting_for_signoff":
         raise HTTPException(409, f"{claim_id} is not waiting for sign-off")
+    if one(
+        conn,
+        "SELECT 1 FROM claims WHERE claim_id = :id AND evaluation_id IS NOT NULL",
+        id=claim_id,
+    ):
+        raise HTTPException(409, f"{claim_id} is an evaluation's copy")
     handler = record(conn, "handlers", "handler_id", sign_off.handler_id)
     if not handler["can_approve_over_limit"]:
         raise HTTPException(403, f"{handler['name']} cannot sign off this payout")

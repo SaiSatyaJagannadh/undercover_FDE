@@ -167,3 +167,23 @@ def test_a_dispatch_carries_on_and_skips_a_claim_being_resumed(quick):
 def test_work_claim_skips_a_claim_already_held(api):
     with main.hold("CLM-1001"):
         assert main.work_claim("CLM-1001", None).endswith("already being worked.")
+
+
+def test_an_evaluation_leaves_the_queue_and_clears_held_progress(quick, monkeypatch):
+    queue = quick.get("/api/claims").json()
+    monkeypatch.setattr(main, "model", lambda: ClaimModel(payout=1250.0))
+    run_id = dispatcher.evaluate(5, "evaluation", True)
+    assert quick.get("/api/claims").json() == queue
+    run = quick.get(f"/api/runs/{run_id}").json()
+    assert run["status"] == "finished"
+    assert (run["dataset"], run["tiny"], run["n"]) == ("evaluation", True, 5)
+    assert (run["model"], run["reasoning_effort"]) == ("openai/gpt-6-luna", "low")
+    assert len(run["claims"]) == 5
+    for copy in run["claims"]:
+        # Held for a sign-off nobody gives: it counts as finished.
+        assert copy["status"] == "waiting_for_signoff"
+        assert copy["payout"] == 1250.0
+        state = main.build(ClaimModel(), main.checkpointer()).get_state(
+            {"configurable": {"thread_id": f"{copy['claim_id']}-1"}}
+        )
+        assert not state.values

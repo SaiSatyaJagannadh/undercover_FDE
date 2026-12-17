@@ -1,15 +1,16 @@
-"""The agent's service: it starts dispatches and picks claims up after a sign-off.
+"""The agent's service: it starts dispatches and evaluations, and picks claims
+up after a sign-off.
 
 npm run dev starts it on port 8002, beside the backend and the dashboard. The
-backend asks it to start a dispatch, and it answers at once, then creates the
-dispatch through the backend and works it in the background, one run at a time.
+backend asks it to start a run, and it answers at once, then creates the run
+through the backend and works it in the background, one run at a time.
 """
 
 import threading
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException
@@ -23,6 +24,11 @@ running = threading.Lock()
 
 class DispatchStart(BaseModel):
     n: int = Field(ge=1, le=25, description="How many claim agents work at once")
+
+
+class EvaluationStart(DispatchStart):
+    dataset: Literal["evaluation", "held_out"]
+    tiny: bool = Field(description="Only the set's five tiny claims")
 
 
 def stop_left_running() -> None:
@@ -80,4 +86,11 @@ def release_after(run: Callable[..., Any], *args: Any) -> None:
 def start_dispatch(start: DispatchStart, tasks: BackgroundTasks) -> dict[str, str]:
     """Dispatch every claim in progress or waiting, N at once, in the background."""
     in_turn(tasks, dispatcher.dispatch, start.n)
+    return {"status": "starting"}
+
+
+@app.post("/evaluations", operation_id="start_evaluation")
+def start_evaluation(start: EvaluationStart, tasks: BackgroundTasks) -> dict[str, str]:
+    """Evaluate copies of a labelled set, N at once, in the background."""
+    in_turn(tasks, dispatcher.evaluate, start.n, start.dataset, start.tiny)
     return {"status": "starting"}
