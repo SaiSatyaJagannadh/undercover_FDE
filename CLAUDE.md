@@ -16,8 +16,8 @@ npm run check:python      # ruff format and lint, pyright, pytest
 npm run check:ts          # prettier, eslint, tsc, vitest
 npm run e2e               # Playwright
 npm run format            # ruff format and prettier
-uv run -m agent           # the agent works every waiting or in-progress claim (needs the backend running)
-uv run -m agent CLM-1001  # the agent works one claim
+npm run seed              # rebuild the database from data/, emptying the scoreboard
+uv run -m agent CLM-1001  # the agent works one claim; dispatches and evaluations start from the dashboard
 uv run -m backend.score   # compare the agent's decisions with the handlers' (data/evals/)
 ```
 
@@ -37,7 +37,7 @@ Always `uv run`, never `python3`. `package.json` scripts must also work on Windo
   - Data lives in SQLite through stdlib `sqlite3` (`backend/db.py`, no ORM), seeded from `data/` when empty. `UNDERCOVER_DB` sets the file (default `undercover.db`); `UNDERCOVER_RESET=1` reseeds on startup.
   - Claim states: `waiting` → `in_progress` → `decided`, or `waiting_for_signoff` when an approval is over $1,000. The limit is enforced in `pay_claim` (403), not in the agent's instructions; a handler's sign-off releases the payment.
   - The agent's instructions are `backend/instructions.md`, served by `get_instructions`, so the dashboard shows exactly what the agent reads.
-  - `backend/score.py` is a command, never a route, so the agent can't reach the answer key.
+  - `backend/score.py` scores evaluations from the records; the handlers' decisions are in a table no claim operation reads, so the agent can't reach the answer key.
 - `agent/` (LangChain `create_agent` on OpenRouter) is a separate client of the backend: it reaches claims and its instructions only over HTTP, never by importing backend code or reading `data/`. Its entry point is `run(claim_id, thread_id, llm=None)`, which starts the claim and posts each tool call and the final reply as steps. Backend refusals come back to the model as text, not exceptions.
 - `dashboard/` (React, Vite) calls the backend through Vite's `/api` proxy (`BACKEND_URL`, default `http://127.0.0.1:8000`). Views switch on the URL hash (`#/claims/CLM-1001`); the claim page polls every 2 seconds while open.
 - `e2e/` (Playwright) runs its own backend on :8100 with `UNDERCOVER_DB=e2e.db` and a dashboard on :5174, so it never touches the dev database.

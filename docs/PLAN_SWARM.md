@@ -194,6 +194,8 @@ Criteria:
 
 ## Phase 6: the live runs and the docs
 
+The docs are done. The live runs wait for the go-ahead to run on localhost.
+
 Reseed once (`npm run seed`), then, with `npm run dev` and the default model, check through the Playwright MCP server.
 
 **The dispatches:**
@@ -217,5 +219,5 @@ Reseed once (`npm run seed`), then, with `npm run dev` and the default model, ch
 
 **The docs:**
 
-- [ ] `docs/SPEC.md` (working the queue, what the team needs to see), `docs/TECH_STACK.md`, `docs/PROCESS.md` (these runs replace the five-claim cap), `docs/CODE_STANDARDS.md` and `docs/STATUS.md` describe the product as it now is.
-- [ ] `npm run check` is green with `.env` moved out of the way.
+- [x] `docs/SPEC.md` (working the queue, what the team needs to see), `docs/TECH_STACK.md`, `docs/PROCESS.md` (these runs replace the five-claim cap), `docs/CODE_STANDARDS.md` and `docs/STATUS.md` describe the product as it now is.
+- [x] `npm run check` is green with `.env` moved out of the way.

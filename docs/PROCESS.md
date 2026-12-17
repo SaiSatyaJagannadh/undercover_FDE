@@ -1,6 +1,8 @@
 # Process
 
-`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, the agent's service and the dashboard, with the settings in `.env`. The tests never read `.env`.
+`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, the agent's service and the dashboard, with the settings in `.env`. `npm run seed` rebuilds the database from `data/`, emptying the scoreboard. The tests never read `.env`.
+
+Live trials with the real model are dispatches and evaluations started from the dashboard, after one `npm run seed`. A tiny evaluation (five claims) is the cheapest check of the agent's quality.
 
 `npm run check` runs every check:
 
