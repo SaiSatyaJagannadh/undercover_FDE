@@ -71,6 +71,19 @@ class Summary(BaseModel):
     summary: str
 
 
+class ModelCall(BaseModel):
+    run_id: int | None = Field(description="The dispatch or evaluation, or null")
+    input_tokens: int
+    output_tokens: int
+    cost: float = Field(description="US dollars, as OpenRouter reports it")
+
+
+class Work(BaseModel):
+    run_id: int | None = Field(description="The dispatch or evaluation, or null")
+    started_at: str
+    seconds: float = Field(ge=0)
+
+
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -407,6 +420,35 @@ def record_step(claim_id: str, step: Step, conn: Conn) -> dict[str, str]:
     add_step(conn, claim_id, step.text)
     run_sql(
         conn, "UPDATE runs SET updated_at = :at WHERE finished_at IS NULL", at=now()
+    )
+    return {"status": "recorded"}
+
+
+@app.post("/api/claims/{claim_id}/model-calls", operation_id="record_model_call")
+def record_model_call(claim_id: str, call: ModelCall, conn: Conn) -> dict[str, str]:
+    """Record the tokens and cost of one model call on a claim, with its run."""
+    status_of(conn, claim_id)
+    run_sql(
+        conn,
+        "INSERT INTO model_calls (claim_id, run_id, at, input_tokens, output_tokens,"
+        " cost) VALUES (:id, :run_id, :at, :input_tokens, :output_tokens, :cost)",
+        id=claim_id,
+        at=now(),
+        **call.model_dump(),
+    )
+    return {"status": "recorded"}
+
+
+@app.post("/api/claims/{claim_id}/work", operation_id="record_work")
+def record_work(claim_id: str, work: Work, conn: Conn) -> dict[str, str]:
+    """Record a span of time the agent spent working on a claim, with its run."""
+    status_of(conn, claim_id)
+    run_sql(
+        conn,
+        "INSERT INTO work_spans (claim_id, run_id, started_at, seconds)"
+        " VALUES (:id, :run_id, :started_at, :seconds)",
+        id=claim_id,
+        **work.model_dump(),
     )
     return {"status": "recorded"}
 

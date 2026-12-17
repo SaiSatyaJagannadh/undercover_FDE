@@ -83,6 +83,26 @@ Table(
     Column("updated_at", Text),
 )
 Table(
+    "model_calls",
+    metadata,
+    Column("call_id", Integer, primary_key=True, autoincrement=True),
+    Column("claim_id", Text),
+    Column("run_id", Integer),
+    Column("at", Text),
+    Column("input_tokens", Integer),
+    Column("output_tokens", Integer),
+    Column("cost", Double),
+)
+Table(
+    "work_spans",
+    metadata,
+    Column("span_id", Integer, primary_key=True, autoincrement=True),
+    Column("claim_id", Text),
+    Column("run_id", Integer),
+    Column("started_at", Text),
+    Column("seconds", Double),
+)
+Table(
     "todos",
     metadata,
     Column("run_id", Integer),

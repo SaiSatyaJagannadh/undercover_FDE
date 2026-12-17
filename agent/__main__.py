@@ -16,7 +16,7 @@ from agent.queue import run_queue, waiting
 
 def main(args: list[str]) -> None:
     if args and args[0] != "--cap":
-        print(work_claim(args[0]))
+        print(work_claim(args[0], None))
         return
     cap = int(args[1]) if args else max(len(waiting()), 1)
     print(run_queue(cap, f"queue-{uuid.uuid4().hex[:8]}"))

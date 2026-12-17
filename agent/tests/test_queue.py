@@ -174,7 +174,7 @@ def test_a_second_run_does_not_start_while_one_works(api):
 def test_a_run_carries_on_a_stopped_claim_first(api, claim_models):
     replies = script("CLM-1001")
     with pytest.raises(KeyboardInterrupt):
-        main.work_claim("CLM-1001", StoppedModel(messages=iter(replies[:2])))
+        main.work_claim("CLM-1001", None, StoppedModel(messages=iter(replies[:2])))
     claim_models += [stub(*replies[2:]), stub(*script("CLM-1002"))]
     reply = queue.run_queue(
         1, "q9", stub(work("CLM-1002"), AIMessage(content="One more decided."))

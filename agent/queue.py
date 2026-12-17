@@ -57,7 +57,7 @@ def tools(run_id: int, cap: int, taken: set[str]) -> list[BaseTool]:
         if claim_id not in taken and len(taken) >= cap:
             return f"Refused: the run has reached its cap of {cap} claims."
         taken.add(claim_id)
-        line = main.work_claim(claim_id)
+        line = main.work_claim(claim_id, run_id)
         print(line)
         return line
 
@@ -74,7 +74,7 @@ def run_queue(cap: int, thread_id: str, llm: BaseChatModel | None = None) -> str
     # Claims stopped partway or signed off carry on first, outside the cap.
     carried = set(run["recovered"])
     for claim_id in run["recovered"]:
-        print(main.work_claim(claim_id))
+        print(main.work_claim(claim_id, run_id))
     taken: set[str] = set()
     agent = create_agent(
         llm or main.model(),

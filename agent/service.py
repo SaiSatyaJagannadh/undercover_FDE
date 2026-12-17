@@ -24,4 +24,4 @@ def resume_claim(claim_id: str, tasks: BackgroundTasks) -> dict[str, str]:
 
 
 def work(claim_id: str) -> None:
-    print(main.work_claim(claim_id), flush=True)
+    print(main.work_claim(claim_id, None), flush=True)

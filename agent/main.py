@@ -7,6 +7,8 @@ handler's sign-off is picked back up and paid once the handler signs off.
 
 import json
 import os
+import time
+from datetime import UTC, datetime
 from functools import cache
 from typing import Annotated, Any, Literal, TypedDict
 
@@ -33,7 +35,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
+DEFAULT_MODEL = "openai/gpt-6-luna"
 MAX_MODEL_CALLS = 30
 SCHEMA = "undercover"
 # The free plan allows 15 connections through the session pooler, across processes.
@@ -170,14 +172,20 @@ TOOLS = [
 ]
 
 
-def model() -> ChatOpenAI:
-    """Return the model named in MODEL_NAME, or DeepSeek V4.1 Flash by default."""
+def model_settings() -> tuple[str, str]:
+    """The model and its reasoning effort: GPT-6 Luna at low, or MODEL_NAME at none."""
     name = os.getenv("MODEL_NAME")
+    return (name, "none") if name else (DEFAULT_MODEL, "low")
+
+
+def model() -> ChatOpenAI:
+    """Return the model named in MODEL_NAME, or GPT-6 Luna by default."""
+    name, effort = model_settings()
     return ChatOpenAI(
-        model=name or DEFAULT_MODEL,
+        model=name,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=None if name else "low",
+        reasoning_effort=None if effort == "none" else effort,
         timeout=120,
         max_retries=3,
         max_completion_tokens=8192,
@@ -204,16 +212,44 @@ def describe(message: AIMessage) -> list[str]:
     return steps
 
 
-def config(thread_id: str) -> RunnableConfig:
-    """A claim's run config: its thread, and its Langfuse session when tracing is on."""
+def tags(run_id: int | None) -> list[str]:
+    """The Langfuse tag that finds a whole dispatch or evaluation together."""
+    return [] if run_id is None else [f"run-{run_id}"]
+
+
+def config(thread_id: str, run_id: int | None) -> RunnableConfig:
+    """A claim's run config: its thread and run, and Langfuse when tracing is on.
+
+    The run's id is in the config, not the saved state, so a claim carried on in a
+    later dispatch counts its cost and time there.
+    """
     settings: RunnableConfig = {
-        "configurable": {"thread_id": thread_id},
+        "configurable": {"thread_id": thread_id, "run_id": run_id},
         "recursion_limit": 4 * MAX_MODEL_CALLS,
     }
     if os.getenv("LANGFUSE_PUBLIC_KEY"):
         settings["callbacks"] = [CallbackHandler()]
-        settings["metadata"] = {"langfuse_session_id": thread_id}
+        settings["metadata"] = {
+            "langfuse_session_id": thread_id,
+            "langfuse_tags": tags(run_id),
+        }
     return settings
+
+
+def record_usage(claim_id: str, run_id: int | None, reply: AIMessage) -> None:
+    """Record a model call's tokens and its cost, as OpenRouter reports them."""
+    usage = reply.usage_metadata or {"input_tokens": 0, "output_tokens": 0}
+    cost = reply.response_metadata.get("token_usage", {}).get("cost") or 0.0
+    call(
+        "POST",
+        f"/api/claims/{claim_id}/model-calls",
+        {
+            "run_id": run_id,
+            "input_tokens": usage["input_tokens"],
+            "output_tokens": usage["output_tokens"],
+            "cost": cost,
+        },
+    )
 
 
 class ClaimState(TypedDict):
@@ -223,6 +259,17 @@ class ClaimState(TypedDict):
     claim_id: str
     model_calls: int
     route: str
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def record_work(
+    claim_id: str, run_id: int | None, started_at: str, seconds: float
+) -> None:
+    body = {"run_id": run_id, "started_at": started_at, "seconds": round(seconds, 3)}
+    call("POST", f"/api/claims/{claim_id}/work", body)
 
 
 def record_step(claim_id: str, text: str) -> None:
@@ -278,11 +325,13 @@ def build(llm: BaseChatModel, saver: BaseCheckpointSaver) -> CompiledStateGraph:
     model_with_tools = llm.bind_tools(TOOLS)
     instructions = SystemMessage(json.loads(call("GET", "/api/instructions"))["claim"])
 
-    def agent(state: ClaimState) -> dict[str, Any]:
+    def agent(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
         """Call the model with the conversation so far, and record its steps."""
         if state["model_calls"] >= MAX_MODEL_CALLS:
             raise RuntimeError(f"it made more than {MAX_MODEL_CALLS} model calls")
         reply = model_with_tools.invoke([instructions, *state["messages"]])
+        run_id = config.get("configurable", {}).get("run_id")
+        record_usage(state["claim_id"], run_id, reply)
         for step in describe(reply):
             record_step(state["claim_id"], step)
         return {"messages": [reply], "model_calls": state["model_calls"] + 1}
@@ -346,7 +395,9 @@ def carry_on(
     return None
 
 
-def work_claim(claim_id: str, llm: BaseChatModel | None = None) -> str:
+def work_claim(
+    claim_id: str, run_id: int | None, llm: BaseChatModel | None = None
+) -> str:
     """Work one claim and report in a line: the decision, or what went wrong.
 
     A waiting claim starts on a new thread, one per attempt. A claim in progress,
@@ -364,15 +415,19 @@ def work_claim(claim_id: str, llm: BaseChatModel | None = None) -> str:
     elif claim["status"] != "in_progress":
         return f"{claim_id}: not started. It is {claim['status']}."
     thread_id = f"{claim_id}-{claim['attempts']}"
-    settings = config(thread_id)
+    settings = config(thread_id, run_id)
+    started, clock = now(), time.monotonic()
     try:
         graph = build(llm or model(), checkpointer())
         # One Langfuse session per thread, before and after a sign-off alike.
-        with propagate_attributes(session_id=thread_id):
+        with propagate_attributes(session_id=thread_id, tags=tags(run_id)):
             graph.invoke(carry_on(graph, settings, claim), settings, durability="sync")
         problem = "it ended without recording a decision"
     except Exception as error:  # noqa: BLE001  one bad claim must not stop the run
         problem = f"{type(error).__name__}: {error}"[:300]
+    finally:
+        # Only the time spent working: invoke returns while a claim waits.
+        record_work(claim_id, run_id, started, time.monotonic() - clock)
     claim = read_claim(claim_id)
     decision = claim["decision"]
     if decision:

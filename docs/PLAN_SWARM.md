@@ -59,11 +59,11 @@ Build:
 
 Criteria:
 
-- [ ] A stub-model test of a claim whose replies carry token usage and a cost: the claim's `model_calls` match them, with the run id it was worked under.
-- [ ] A test of a claim held for sign-off, then signed off: two work spans, and neither includes the time between the pause and the resume (the test waits between them).
-- [ ] `model()` uses `openai/gpt-6-luna` with `reasoning_effort="low"` by default; with `MODEL_NAME`, the named model with no effort. `model_settings()` gives "none".
-- [ ] With the Langfuse keys set (patched in a test), the config's metadata carries `langfuse_tags` with the run's tag.
-- [ ] `npm run check:python` is green.
+- [x] A stub-model test of a claim whose replies carry token usage and a cost: the claim's `model_calls` match them, with the run id it was worked under.
+- [x] A test of a claim held for sign-off, then signed off: two work spans, and neither includes the time between the pause and the resume (the test waits between them).
+- [x] `model()` uses `openai/gpt-6-luna` with `reasoning_effort="low"` by default; with `MODEL_NAME`, the named model with no effort. `model_settings()` gives "none".
+- [x] With the Langfuse keys set (patched in a test), the config's metadata carries `langfuse_tags` with the run's tag.
+- [x] `npm run check:python` is green.
 
 ## Phase 2: the dispatcher in place of the queue agent
 
