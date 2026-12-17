@@ -7,13 +7,16 @@ handler's sign-off is picked back up and paid once the handler signs off.
 
 import json
 import os
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import cache
 from typing import Annotated, Any, Literal, TypedDict
 
 import httpx
-from langchain.agents.middleware import ModelRetryMiddleware
+from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
@@ -192,11 +195,6 @@ def model() -> ChatOpenAI:
     )
 
 
-def retries() -> ModelRetryMiddleware:
-    """Retry the model provider's errors and timeouts, then raise."""
-    return ModelRetryMiddleware(max_retries=3, on_failure="error")
-
-
 def describe(message: AIMessage) -> list[str]:
     """Turn one model reply into the steps a handler sees."""
     steps = []
@@ -355,15 +353,21 @@ def build(llm: BaseChatModel, saver: BaseCheckpointSaver) -> CompiledStateGraph:
 
 
 @cache
-def checkpointer() -> BaseCheckpointSaver:
-    """Postgres in our Supabase schema when DATABASE_URL is set; else in memory."""
-    url = os.getenv("DATABASE_URL")
-    if not url:
-        return InMemorySaver()
-    pool = ConnectionPool(
+def memory() -> InMemorySaver:
+    return InMemorySaver()
+
+
+@cache
+def pool(url: str) -> ConnectionPool[Any]:
+    """The process's connections to Supabase, shared by every claim agent in it.
+
+    The claim agents wait for a free connection rather than fail.
+    """
+    shared = ConnectionPool(
         url,
         min_size=1,
         max_size=POOL_SIZE,
+        timeout=300,
         kwargs={
             "autocommit": True,
             "prepare_threshold": 0,
@@ -371,11 +375,45 @@ def checkpointer() -> BaseCheckpointSaver:
             "options": f"-c search_path={SCHEMA}",
         },
     )
-    with pool.connection() as conn:
+    with shared.connection() as conn:
         conn.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")
-    saver = PostgresSaver(pool)  # pyright: ignore[reportArgumentType]
-    saver.setup()
-    return saver
+    PostgresSaver(shared).setup()  # pyright: ignore[reportArgumentType]
+    return shared
+
+
+def checkpointer() -> BaseCheckpointSaver:
+    """A saver of its own for each claim run, on the shared pool; else in memory.
+
+    PostgresSaver holds a lock around every read and write, so claim agents
+    sharing one saver would take turns.
+    """
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        return memory()
+    return PostgresSaver(pool(url))  # pyright: ignore[reportArgumentType]
+
+
+# The claims this process is working, so a dispatch skips a claim being resumed.
+working: set[str] = set()
+working_lock = threading.Lock()
+
+
+def is_working(claim_id: str) -> bool:
+    return claim_id in working
+
+
+@contextmanager
+def hold(claim_id: str) -> Iterator[bool]:
+    """Mark a claim as being worked here; yields False if it already is."""
+    with working_lock:
+        free = claim_id not in working
+        working.add(claim_id)
+    try:
+        yield free
+    finally:
+        if free:
+            with working_lock:
+                working.discard(claim_id)
 
 
 def carry_on(
@@ -402,7 +440,16 @@ def work_claim(
 
     A waiting claim starts on a new thread, one per attempt. A claim in progress,
     stopped partway or signed off, carries on with its thread, as the same attempt.
+    A rate limit or timeout is raised with the claim left in progress, so a retry
+    carries it on from its last saved step. The only way into the claim agent.
     """
+    with hold(claim_id) as free:
+        if not free:
+            return f"{claim_id}: skipped, it is already being worked."
+        return work(claim_id, run_id, llm)
+
+
+def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
     found = call("GET", f"/api/claims/{claim_id}")
     if found.startswith("Refused"):
         return f"{claim_id}: not started. {found}"
@@ -423,6 +470,8 @@ def work_claim(
         with propagate_attributes(session_id=thread_id, tags=tags(run_id)):
             graph.invoke(carry_on(graph, settings, claim), settings, durability="sync")
         problem = "it ended without recording a decision"
+    except (ModelRateLimitError, ModelTimeoutError):
+        raise
     except Exception as error:  # noqa: BLE001  one bad claim must not stop the run
         problem = f"{type(error).__name__}: {error}"[:300]
     finally:

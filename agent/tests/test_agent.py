@@ -249,3 +249,8 @@ def test_working_time_leaves_out_the_wait_for_a_sign_off(api):
     spans = records("work_spans")
     assert [span["run_id"] for span in spans] == [7, None]
     assert all(span["seconds"] < 1 for span in spans)
+
+
+def test_the_cli_without_a_claim_points_to_the_dashboard(capsys):
+    cli.main([])
+    assert "Start a dispatch from the dashboard" in capsys.readouterr().out

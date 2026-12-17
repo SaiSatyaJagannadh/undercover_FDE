@@ -32,6 +32,8 @@ SCHEMA = "undercover"
 # The free plan allows 15 connections through the session pooler, across processes.
 POOL_SIZE = 4
 CHECKPOINT_TABLES = ["checkpoint_writes", "checkpoint_blobs", "checkpoints"]
+# The queue agent's tables, before the dispatcher replaced it.
+OLD_TABLES = ["todos", "runs"]
 
 metadata = MetaData()
 Table(
@@ -73,14 +75,25 @@ Table(
     Column("text", Text),
 )
 Table(
-    "runs",
+    "agent_runs",
     metadata,
     Column("run_id", Integer, primary_key=True, autoincrement=True),
-    Column("cap", Integer),
+    Column("kind", Text),
+    Column("n", Integer),
+    Column("dataset", Text),
+    Column("tiny", Integer),
+    Column("model", Text),
+    Column("reasoning_effort", Text),
+    Column("status", Text),
     Column("started_at", Text),
     Column("finished_at", Text),
-    Column("summary", Text),
-    Column("updated_at", Text),
+)
+Table(
+    "run_claims",
+    metadata,
+    Column("run_id", Integer),
+    Column("position", Integer),
+    Column("claim_id", Text),
 )
 Table(
     "model_calls",
@@ -102,21 +115,11 @@ Table(
     Column("started_at", Text),
     Column("seconds", Double),
 )
-Table(
-    "todos",
-    metadata,
-    Column("run_id", Integer),
-    Column("position", Integer),
-    Column("claim_id", Text),
-    Column("text", Text),
-    Column("status", Text),
-)
 
 # Columns added since a table was first made, so older SQLite files keep their data.
 ADDED_COLUMNS = [
     ("claims", "attempts INTEGER DEFAULT 0"),
     ("claims", "started_at TEXT"),
-    ("runs", "updated_at TEXT"),
 ]
 
 
@@ -146,6 +149,8 @@ def make_engine(url: str) -> Engine:
         url,
         pool_size=POOL_SIZE,
         max_overflow=0,
+        # Many claim agents at once wait for a connection rather than fail.
+        pool_timeout=300,
         pool_pre_ping=True,
         connect_args={"options": f"-c search_path={SCHEMA}"},
     )
@@ -176,8 +181,10 @@ def init() -> None:
 
 
 def reset(conn: Connection) -> None:
-    """Drop our tables, and the agent's checkpoints, whose threads restart at 1."""
+    """Drop our tables and the old ones, and clear the agent's checkpoints."""
     metadata.drop_all(conn)
+    for table in OLD_TABLES:
+        conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
     existing = inspect(conn).get_table_names()
     for table in CHECKPOINT_TABLES:
         if table in existing:
@@ -215,3 +222,9 @@ def seed(conn: Connection) -> None:
             text(f"INSERT INTO {table} VALUES (:key, :record)"),  # noqa: S608
             [{"key": r[key], "record": json.dumps(r)} for r in load(name)],
         )
+
+
+if __name__ == "__main__":
+    # npm run seed: rebuild everything from data/.
+    os.environ["UNDERCOVER_RESET"] = "1"
+    init()

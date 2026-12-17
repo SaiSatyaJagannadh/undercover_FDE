@@ -6,7 +6,7 @@ import os
 import re
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -26,8 +26,6 @@ APPROVAL_LIMIT = payout.APPROVAL_LIMIT
 MAX_ATTEMPTS = 2
 AGENT_URL = "http://127.0.0.1:8002"
 log = logging.getLogger("undercover")
-# A run counts as active while the agent records steps or updates its to-do list.
-RUN_IDLE_LIMIT = timedelta(minutes=15)
 
 
 class Step(BaseModel):
@@ -53,22 +51,10 @@ class Failure(BaseModel):
     reason: str
 
 
-class RunStart(BaseModel):
-    cap: int = Field(ge=1, description="The most claims the run may work")
-
-
-class Todo(BaseModel):
-    claim_id: str
-    text: str
-    status: Literal["pending", "in_progress", "completed", "left_for_handler"]
-
-
-class Todos(BaseModel):
-    todos: list[Todo]
-
-
-class Summary(BaseModel):
-    summary: str
+class RunSettings(BaseModel):
+    n: int = Field(ge=1, le=25, description="How many claim agents work at once")
+    model: str
+    reasoning_effort: str = Field(description="low, or none for MODEL_NAME's model")
 
 
 class ModelCall(BaseModel):
@@ -271,11 +257,8 @@ def get_document_section(document: str, number: str) -> dict[str, str]:
 
 @app.get("/api/instructions", operation_id="get_instructions")
 def get_instructions() -> dict[str, str]:
-    """Get the agent's instructions for running the queue and for working a claim."""
-    return {
-        name: (INSTRUCTIONS / f"{name}.md").read_text(encoding="utf-8")
-        for name in ("queue", "claim")
-    }
+    """Get the claim agent's instructions."""
+    return {"claim": (INSTRUCTIONS / "claim.md").read_text(encoding="utf-8")}
 
 
 @app.get("/api/handlers", operation_id="list_handlers")
@@ -328,89 +311,109 @@ def add_step(conn: Connection, claim_id: str, step: str) -> None:
     )
 
 
-@app.post("/api/runs", operation_id="start_run")
-def start_run(run: RunStart, conn: Conn) -> dict[str, Any]:
-    """Start a run, listing the claims left in progress for it to carry on first."""
-    cutoff = (datetime.now(UTC) - RUN_IDLE_LIMIT).isoformat(timespec="seconds")
-    active = rows(conn, "SELECT run_id, updated_at FROM runs WHERE finished_at IS NULL")
-    for run_row in active:
-        if run_row["updated_at"] > cutoff:
-            raise HTTPException(409, f"Run {run_row['run_id']} is still working")
-        run_sql(
-            conn,
-            "UPDATE runs SET finished_at = :at, summary = :summary WHERE run_id = :id",
-            at=now(),
-            summary="Stopped: no activity for 15 minutes.",
-            id=run_row["run_id"],
-        )
-    # Claims left in progress carry on from where they got to, as the same attempt.
-    stuck = rows(
-        conn,
-        "SELECT claim_id FROM claims WHERE status = 'in_progress' ORDER BY position",
-    )
+def new_run(conn: Connection, run: dict[str, Any], claims: list[str]) -> int:
+    """Record a run (its kind, set and settings) with its claims, in order."""
     run_id = conn.execute(
         text(
-            "INSERT INTO runs (cap, started_at, updated_at) VALUES (:cap, :at, :at)"
-            " RETURNING run_id"
+            "INSERT INTO agent_runs (kind, n, dataset, tiny, model, reasoning_effort,"
+            " status, started_at) VALUES (:kind, :n, :dataset, :tiny, :model,"
+            " :reasoning_effort, 'running', :at) RETURNING run_id"
         ),
-        {"cap": run.cap, "at": now()},
-    ).scalar()
-    return {"run_id": run_id, "recovered": [row["claim_id"] for row in stuck]}
-
-
-@app.get("/api/runs/latest", operation_id="get_latest_run")
-def get_latest_run(conn: Conn) -> dict[str, Any] | None:
-    """Get the latest run of the queue with its to-do list, or null if there is none."""
-    run = one(conn, "SELECT * FROM runs ORDER BY run_id DESC LIMIT 1")
-    if run is None:
-        return None
-    todos = rows(
-        conn,
-        "SELECT claim_id, text, status FROM todos WHERE run_id = :id ORDER BY position",
-        id=run["run_id"],
-    )
-    return {**run, "todos": todos}
-
-
-def run_exists(conn: Connection, run_id: int) -> None:
-    if not one(conn, "SELECT 1 FROM runs WHERE run_id = :id", id=run_id):
-        raise HTTPException(404, f"There is no run {run_id}")
-
-
-@app.put("/api/runs/{run_id}/todos", operation_id="write_todos")
-def write_todos(run_id: int, todos: Todos, conn: Conn) -> dict[str, str]:
-    """Replace a run's to-do list with the whole new list."""
-    run_exists(conn, run_id)
-    run_sql(
-        conn, "UPDATE runs SET updated_at = :at WHERE run_id = :id", at=now(), id=run_id
-    )
-    run_sql(conn, "DELETE FROM todos WHERE run_id = :id", id=run_id)
-    if todos.todos:
+        {"at": now(), **run},
+    ).scalar_one()
+    if claims:
         conn.execute(
             text(
-                "INSERT INTO todos (run_id, position, claim_id, text, status)"
-                " VALUES (:run_id, :position, :claim_id, :text, :status)"
+                "INSERT INTO run_claims (run_id, position, claim_id)"
+                " VALUES (:run_id, :position, :claim_id)"
             ),
             [
-                {"run_id": run_id, "position": i, **todo.model_dump()}
-                for i, todo in enumerate(todos.todos)
+                {"run_id": run_id, "position": i, "claim_id": claim_id}
+                for i, claim_id in enumerate(claims)
             ],
         )
-    return {"status": "recorded"}
+    return run_id
+
+
+@app.post("/api/runs/dispatches", operation_id="create_dispatch")
+def create_dispatch(settings: RunSettings, conn: Conn) -> dict[str, Any]:
+    """Create a dispatch of the claims in progress or waiting, oldest first."""
+    found = rows(
+        conn,
+        "SELECT claim_id, record FROM claims WHERE status IN ('in_progress', 'waiting')"
+        " ORDER BY position",
+    )
+    oldest_first = sorted(
+        found, key=lambda row: json.loads(row["record"])["submitted_on"]
+    )
+    run = {"kind": "dispatch", "dataset": None, "tiny": 0, **settings.model_dump()}
+    run_id = new_run(conn, run, [row["claim_id"] for row in oldest_first])
+    return get_run(run_id, conn)
+
+
+def run_row(conn: Connection, run_id: int) -> dict[str, Any]:
+    run = one(conn, "SELECT * FROM agent_runs WHERE run_id = :id", id=run_id)
+    if run is None:
+        raise HTTPException(404, f"There is no run {run_id}")
+    return run
+
+
+@app.get("/api/runs/{run_id}", operation_id="get_run")
+def get_run(run_id: int, conn: Conn) -> dict[str, Any]:
+    """Get a dispatch or evaluation with each of its claims, its cost and its time."""
+    run = run_row(conn, run_id)
+    claims = rows(
+        conn,
+        "SELECT rc.claim_id, c.status, d.decision, d.payout, d.paid_amount,"
+        " (SELECT SUM(cost) FROM model_calls m WHERE m.claim_id = rc.claim_id"
+        "  AND m.run_id = rc.run_id) AS cost,"
+        " (SELECT SUM(seconds) FROM work_spans w WHERE w.claim_id = rc.claim_id"
+        "  AND w.run_id = rc.run_id) AS seconds,"
+        " (SELECT MIN(started_at) FROM work_spans w WHERE w.claim_id = rc.claim_id"
+        "  AND w.run_id = rc.run_id) AS started_at"
+        " FROM run_claims rc JOIN claims c ON c.claim_id = rc.claim_id"
+        " LEFT JOIN decisions d ON d.claim_id = rc.claim_id"
+        " WHERE rc.run_id = :id ORDER BY rc.position",
+        id=run_id,
+    )
+    for claim in claims:
+        claim["cost"] = claim["cost"] or 0.0
+        claim["seconds"] = claim["seconds"] or 0.0
+    # Totals over every model call in the run, failed attempts included.
+    totals = one(
+        conn,
+        "SELECT (SELECT COALESCE(SUM(cost), 0) FROM model_calls WHERE run_id = :id)"
+        " AS cost, (SELECT COALESCE(SUM(seconds), 0) FROM work_spans"
+        " WHERE run_id = :id) AS seconds",
+        id=run_id,
+    )
+    return {**run, "tiny": bool(run["tiny"]), "claims": claims, **(totals or {})}
 
 
 @app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
-def finish_run(run_id: int, summary: Summary, conn: Conn) -> dict[str, str]:
-    """Finish a run with the agent's summary for the handlers."""
-    run_exists(conn, run_id)
+def finish_run(run_id: int, conn: Conn) -> dict[str, str]:
+    """Mark a dispatch or evaluation as finished."""
+    run_row(conn, run_id)
     run_sql(
         conn,
-        "UPDATE runs SET finished_at = :at, summary = :summary WHERE run_id = :id",
+        "UPDATE agent_runs SET status = 'finished', finished_at = :at"
+        " WHERE run_id = :id AND status = 'running'",
         at=now(),
-        summary=summary.summary,
         id=run_id,
     )
     return {"status": "finished"}
+
+
+@app.post("/api/runs/stop", operation_id="stop_runs")
+def stop_runs(conn: Conn) -> dict[str, int]:
+    """Mark every dispatch or evaluation still running as stopped."""
+    stopped = run_sql(
+        conn,
+        "UPDATE agent_runs SET status = 'stopped', finished_at = :at"
+        " WHERE status = 'running'",
+        at=now(),
+    )
+    return {"stopped": stopped}
 
 
 @app.post("/api/claims/{claim_id}/steps", operation_id="record_step")
@@ -418,9 +421,6 @@ def record_step(claim_id: str, step: Step, conn: Conn) -> dict[str, str]:
     """Record one step the agent took on a claim."""
     status_of(conn, claim_id)
     add_step(conn, claim_id, step.text)
-    run_sql(
-        conn, "UPDATE runs SET updated_at = :at WHERE finished_at IS NULL", at=now()
-    )
     return {"status": "recorded"}
 
 

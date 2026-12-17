@@ -82,7 +82,7 @@ def test_unknown_section(client, path):
 def test_instructions_and_handlers(client):
     instructions = client.get("/api/instructions").json()
     assert "record_decision" in instructions["claim"]
-    assert "work_claim" in instructions["queue"]
+    assert list(instructions) == ["claim"]
     assert len(client.get("/api/handlers").json()) == 3
 
 

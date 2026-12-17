@@ -88,14 +88,14 @@ Build:
 
 Criteria:
 
-- [ ] A test with a stub claim agent that records how many claims are worked at once: never more than N, with N=2 over 6 claims, and every claim worked.
-- [ ] A test where a claim's model raises `ModelRateLimitError` once: it carries on as the same attempt (attempts still 1, the same thread) with one decision.
-- [ ] A test where it raises every time: the claim stays in progress, and the other claims in the dispatch are still decided.
-- [ ] A test where a claim fails with another error the first time: it goes back to the queue and is decided in the same dispatch, as attempt 2.
-- [ ] A test where a claim fails both times: it is left for a handler.
-- [ ] A dispatch carries on a claim left in progress, and skips a claim the process is already working.
-- [ ] `get_instructions` returns only `claim`, and the queue agent's files are gone (`git ls-files` shows no `queue.py` or `queue.md`).
-- [ ] `npm run check:python` is green.
+- [x] A test with a stub claim agent that records how many claims are worked at once: never more than N, with N=2 over 6 claims, and every claim worked.
+- [x] A test where a claim's model raises `ModelRateLimitError` once: it carries on as the same attempt (attempts still 1, the same thread) with one decision.
+- [x] A test where it raises every time: the claim stays in progress, and the other claims in the dispatch are still decided.
+- [x] A test where a claim fails with another error the first time: it goes back to the queue and is decided in the same dispatch, as attempt 2.
+- [x] A test where a claim fails both times: it is left for a handler.
+- [x] A dispatch carries on a claim left in progress, and skips a claim the process is already working.
+- [x] `get_instructions` returns only `claim`, and the queue agent's files are gone (`git ls-files` shows no `queue.py` or `queue.md`).
+- [x] `npm run check:python` is green.
 
 ## Phase 3: starting a dispatch from the dashboard
 

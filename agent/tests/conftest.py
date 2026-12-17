@@ -1,8 +1,11 @@
+import re
+
 import pytest
 from fastapi.testclient import TestClient
-from langchain.agents.middleware import ModelRetryMiddleware
+from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agent import main
@@ -65,15 +68,36 @@ def stub(*replies):
 
 @pytest.fixture
 def api(monkeypatch):
-    monkeypatch.setattr(
-        main,
-        "retries",
-        lambda: ModelRetryMiddleware(
-            max_retries=1, initial_delay=0, on_failure="error"
-        ),
-    )
     saver = InMemorySaver()
     monkeypatch.setattr(main, "checkpointer", lambda: saver)
     with TestClient(app) as client:
         monkeypatch.setattr(main, "backend", lambda: TestClient(app))
         yield client
+
+
+class ClaimModel(BaseChatModel):
+    """Decides whichever claim it is asked about, any number at once.
+
+    Its reply depends only on the conversation so far, so it carries on correctly
+    after a retry. fail(claim_id, call) may raise in place of a reply.
+    """
+
+    payout: float = 420.0
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    @property
+    def _llm_type(self) -> str:
+        return "claim-stub"
+
+    def fail(self, claim_id: str, call: int) -> None:
+        return None
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        asked = next(m for m in messages if isinstance(m, HumanMessage)).text
+        claim_id = re.search(r"CLM-[\w-]+", asked).group()  # pyright: ignore[reportOptionalMemberAccess]
+        call = sum(isinstance(m, AIMessage) for m in messages)
+        self.fail(claim_id, call)
+        reply = script(claim_id, self.payout)[call]
+        return ChatResult(generations=[ChatGeneration(message=reply)])

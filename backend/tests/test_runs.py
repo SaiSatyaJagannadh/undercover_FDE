@@ -1,8 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
 
-from backend import db
 from backend.main import app
 
 
@@ -52,67 +50,91 @@ def test_a_decided_claim_cannot_fail(client):
     assert claim["decision"]["decision"] == "decline"
 
 
-def test_a_run_carries_on_claims_left_in_progress(client):
-    assert client.get("/api/runs/latest").json() is None
+SETTINGS = {"n": 3, "model": "openai/gpt-6-luna", "reasoning_effort": "low"}
+
+
+def test_a_dispatch_lists_claims_in_progress_and_waiting_oldest_first(client):
     client.post("/api/claims/CLM-1002/start")
-    run = client.post("/api/runs", json={"cap": 5}).json()
-    assert run["recovered"] == ["CLM-1002"]
-    claim = client.get("/api/claims/CLM-1002").json()
-    assert claim["status"] == "in_progress"
-    assert claim["steps"] == []
-
-
-def test_the_todo_list_is_replaced_whole(client):
-    run_id = client.post("/api/runs", json={"cap": 2}).json()["run_id"]
-    todos = [
-        {"claim_id": "CLM-1002", "text": "Work CLM-1002", "status": "pending"},
-        {"claim_id": "CLM-1001", "text": "Work CLM-1001", "status": "pending"},
+    client.post("/api/claims/CLM-1003/start")
+    client.post(
+        "/api/claims/CLM-1003/decision",
+        json={
+            "decision": "decline",
+            "payout": 0,
+            "reason": "No.",
+            "policy_section": "9",
+        },
+    )
+    run = client.post("/api/runs/dispatches", json=SETTINGS).json()
+    ids = [claim["claim_id"] for claim in run["claims"]]
+    assert "CLM-1002" in ids
+    assert "CLM-1003" not in ids
+    assert len(ids) == 24
+    submitted = [
+        client.get(f"/api/claims/{claim_id}").json()["submitted_on"] for claim_id in ids
     ]
-    client.put(f"/api/runs/{run_id}/todos", json={"todos": todos})
-    todos[0]["status"] = "completed"
-    client.put(f"/api/runs/{run_id}/todos", json={"todos": todos})
-    run = client.get("/api/runs/latest").json()
-    assert run["cap"] == 2
-    assert run["todos"] == todos
-    assert run["summary"] is None
+    assert submitted == sorted(submitted)
+    assert run["status"] == "running"
+    assert run["kind"] == "dispatch"
+    assert (run["n"], run["model"], run["reasoning_effort"]) == (
+        3,
+        "openai/gpt-6-luna",
+        "low",
+    )
 
 
-def test_a_run_finishes_with_a_summary(client):
-    run_id = client.post("/api/runs", json={"cap": 1}).json()["run_id"]
-    client.post(f"/api/runs/{run_id}/finish", json={"summary": "One approved."})
-    run = client.get("/api/runs/latest").json()
-    assert run["summary"] == "One approved."
-    assert run["finished_at"]
+def test_a_run_finishes_and_a_running_one_can_be_stopped(client):
+    first = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    client.post(f"/api/runs/{first}/finish")
+    second = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    assert client.post("/api/runs/stop").json() == {"stopped": 1}
+    assert client.get(f"/api/runs/{first}").json()["status"] == "finished"
+    stopped = client.get(f"/api/runs/{second}").json()
+    assert stopped["status"] == "stopped"
+    assert stopped["finished_at"]
+    # Finishing a run that was stopped leaves it stopped.
+    client.post(f"/api/runs/{second}/finish")
+    assert client.get(f"/api/runs/{second}").json()["status"] == "stopped"
 
 
 def test_an_unknown_run(client):
-    assert client.post("/api/runs/99/finish", json={"summary": "x"}).status_code == 404
-    assert client.post("/api/runs", json={"cap": 0}).status_code == 422
+    assert client.get("/api/runs/99").status_code == 404
+    assert client.post("/api/runs/99/finish").status_code == 404
+    too_many = {**SETTINGS, "n": 26}
+    assert client.post("/api/runs/dispatches", json=too_many).status_code == 422
 
 
-def test_only_one_run_works_at_a_time(client):
-    client.post("/api/runs", json={"cap": 1})
-    refused = client.post("/api/runs", json={"cap": 1})
-    assert refused.status_code == 409
-    assert refused.json()["detail"] == "Run 1 is still working"
+def usage(client, claim_id, run_id, cost, seconds):
+    client.post(
+        f"/api/claims/{claim_id}/model-calls",
+        json={"run_id": run_id, "input_tokens": 10, "output_tokens": 2, "cost": cost},
+    )
+    client.post(
+        f"/api/claims/{claim_id}/work",
+        json={
+            "run_id": run_id,
+            "started_at": "2026-12-16T10:00:00+00:00",
+            "seconds": seconds,
+        },
+    )
 
 
-def test_a_run_that_went_quiet_is_stopped(client):
-    client.post("/api/runs", json={"cap": 1})
-    client.post("/api/claims/CLM-1001/start")
-    with db.connect() as conn:
-        conn.execute(text("UPDATE runs SET updated_at = '2026-01-01T00:00:00+00:00'"))
-    run = client.post("/api/runs", json={"cap": 1}).json()
-    assert run == {"run_id": 2, "recovered": ["CLM-1001"]}
-    assert status(client, "CLM-1001") == "in_progress"
-
-
-def test_steps_keep_a_run_active(client):
-    client.post("/api/runs", json={"cap": 1})
-    with db.connect() as conn:
-        conn.execute(text("UPDATE runs SET updated_at = '2026-01-01T00:00:00+00:00'"))
-    client.post("/api/claims/CLM-1001/steps", json={"text": "get_claim()"})
-    assert client.post("/api/runs", json={"cap": 1}).status_code == 409
+def test_each_run_has_its_own_cost_and_time(client):
+    first = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    usage(client, "CLM-1001", first, 0.01, 30)
+    # A failed attempt's calls count too.
+    usage(client, "CLM-1001", first, 0.02, 10)
+    usage(client, "CLM-1002", None, 0.5, 99)
+    client.post(f"/api/runs/{first}/finish")
+    second = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    usage(client, "CLM-1001", second, 0.04, 5)
+    run = client.get(f"/api/runs/{first}").json()
+    assert run["cost"] == pytest.approx(0.03)
+    assert run["seconds"] == 40
+    worked = next(c for c in run["claims"] if c["claim_id"] == "CLM-1001")
+    assert (worked["cost"], worked["seconds"]) == (pytest.approx(0.03), 40)
+    assert worked["started_at"] == "2026-12-16T10:00:00+00:00"
+    assert client.get(f"/api/runs/{second}").json()["cost"] == pytest.approx(0.04)
 
 
 def test_the_queue_shows_timing_and_reason(client):
