@@ -18,7 +18,7 @@ The claims platform from `docs/SPEC.md`: the pilot, built to `docs/PLAN.md`; the
 
 ## Where it stands
 
-The swarm build is complete and checked with stub models: `npm run check` is green with `.env` moved away (91 Python tests at 96% coverage, 27 vitest, 7 Playwright). The live runs on Supabase with the real model (Phase 6 of `docs/PLAN_SWARM.md`) wait for the go-ahead. Before the swarm, a durable-state trial on Supabase worked five claims, paid a signed-off claim four seconds after its sign-off and carried on a killed claim as the same attempt.
+The swarm build is complete and checked with stub models: `npm run check` is green with `.env` moved away (91 Python tests at 96% coverage, 27 vitest, 7 Playwright). A first live dispatch on Supabase at N=3 with GPT-6 Luna, after `npm run seed`, started from the dashboard: within about a minute and a half it had decided CLM-1001, CLM-1010, CLM-1015 and CLM-1018 and held CLM-1008 and CLM-1011 for sign-off, for $0.0066 of model cost, and then `kill -9` on the agent's service stopped it with CLM-1003 just started (attempt 1). The rest of Phase 6 (the N=25 dispatch that carries those claims on, a sign-off, the evaluations, the connection count and the Langfuse tag) is still to run. Before the swarm, a durable-state trial on Supabase worked five claims, paid a signed-off claim four seconds after its sign-off and carried on a killed claim as the same attempt.
 
 LangGraph is 1.2.25: 1.2.12 re-raised an error a node's `error_handler` had handled whenever several tasks ran at once.
 
