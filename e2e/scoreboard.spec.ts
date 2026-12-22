@@ -29,6 +29,7 @@ test("the scoreboard shows an evaluation played out through the API", async ({
       version: 1,
       dataset: "evaluation",
       tiny: true,
+      round_id: null,
     },
   });
   const { run_id, claims } = (await created.json()) as {

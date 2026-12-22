@@ -696,3 +696,100 @@ fieldset.panel legend + p {
   background: var(--raspberry);
   color: #ffffff;
 }
+
+/* The Improvement page */
+.panel-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.steps li {
+  counter-increment: step;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--sea-mist);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
+.steps li::before {
+  content: counter(step) ". ";
+}
+.steps li.done {
+  opacity: 1;
+  border-color: var(--sea-green);
+}
+.steps li.current {
+  opacity: 1;
+  border-color: var(--cerulean);
+  font-weight: 600;
+}
+.meter {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--sea-mist);
+  overflow: hidden;
+}
+.meter span {
+  display: block;
+  height: 100%;
+  background: var(--cerulean);
+}
+.proposal {
+  margin-top: 1rem;
+}
+.decide label {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.75rem;
+}
+.decide textarea {
+  font: inherit;
+}
+.chart {
+  width: 100%;
+  max-width: 40rem;
+  height: auto;
+}
+.chart .gridline {
+  stroke: var(--sea-mist);
+}
+.chart .axis {
+  fill: currentColor;
+  font-size: 10px;
+  opacity: 0.7;
+}
+.chart .trend {
+  fill: none;
+  stroke: var(--cerulean);
+  stroke-width: 2;
+}
+.chart .dot.kept {
+  fill: var(--sea-green);
+}
+.chart .dot.rolled_back {
+  fill: var(--raspberry);
+}
+.chart .dot.testing {
+  fill: var(--marigold);
+}
+.rounds {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.rounds summary {
+  cursor: pointer;
+}
+.events {
+  font-size: 0.9rem;
+}

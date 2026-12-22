@@ -123,3 +123,10 @@ def grade_all(claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return []
     with ThreadPoolExecutor(max_workers=len(claims)) as pool:
         return list(pool.map(grade, claims))
+
+
+def yes_no(probability: float | None) -> str | None:
+    """One of the judge's checks, kept as a probability, as yes or no."""
+    if probability is None:
+        return None
+    return "yes" if probability >= 0.5 else "no"  # noqa: PLR2004

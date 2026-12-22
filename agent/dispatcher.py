@@ -117,14 +117,29 @@ def dispatch(n: int) -> int:
     return run["run_id"]
 
 
-def evaluate(n: int, dataset: str, tiny: bool) -> int:
-    """Work copies of a labelled set, n at once; returns the evaluation.
+def evaluate(
+    n: int,
+    dataset: str,
+    tiny: bool,
+    version: dict[str, Any] | None = None,
+    round_id: int | None = None,
+) -> int | str:
+    """Work copies of a labelled set, n at once, on a version (the current one by
+    default); returns the evaluation, or the backend's refusal.
 
     Nobody signs off a copy, so an approval held for sign-off counts as finished
     and its saved progress is cleared.
     """
-    body = {**settings(n, current()), "dataset": dataset, "tiny": tiny}
-    run = json.loads(main.call("POST", "/api/runs/evaluations", body))
+    body = {
+        **settings(n, version or current()),
+        "dataset": dataset,
+        "tiny": tiny,
+        "round_id": round_id,
+    }
+    created = main.call("POST", "/api/runs/evaluations", body)
+    if created.startswith("Refused"):
+        return created
+    run = json.loads(created)
     work(run["run_id"], n)
     for claim in run["claims"]:
         main.forget(claim["claim_id"])

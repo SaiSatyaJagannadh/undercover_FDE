@@ -1,12 +1,14 @@
 import time
 
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 from sqlalchemy import text
 
-from agent import main, service
-from agent.tests.conftest import ClaimModel, script, stub
+from agent import improver, improver_api, main, service
+from agent.tests.conftest import ClaimModel, script, stub, tool_call
 from agent.tests.test_dispatcher import only
 from backend import db
+from backend.main import app
 from signins import as_handler
 
 
@@ -26,9 +28,10 @@ def test_a_resume_pays_the_signed_off_claim(api, monkeypatch):
 def test_a_second_start_is_refused_while_a_run_works(api):
     with TestClient(service.app) as agent:
         with service.running:
+            service.working_on["what"] = "A dispatch"
             refused = agent.post("/dispatches", json={"n": 3})
         assert refused.status_code == 409
-        assert refused.json()["detail"] == "A dispatch or evaluation is already running"
+        assert refused.json()["detail"] == "A dispatch is running. Try again after it."
         assert agent.post("/dispatches", json={"n": 26}).status_code == 422
 
 
@@ -73,3 +76,41 @@ def test_an_evaluation_starts_in_the_background(api, monkeypatch):
         "finished",
     )
     assert not service.running.locked()
+
+
+def test_a_round_starts_in_the_background_and_waits_for_a_handler(api, monkeypatch):
+    monkeypatch.setattr(improver_api, "backend", lambda: TestClient(app))
+    monkeypatch.setattr(improver, "first_evaluations", lambda round_id: "")
+    change = {
+        "instructions": "Shorter",
+        "model": "openai/gpt-6-luna",
+        "reasoning_effort": "low",
+        "reason": "Cheaper",
+    }
+    replies = [tool_call("propose_change", change), AIMessage(content="Done.")]
+    monkeypatch.setattr(improver, "model", lambda: stub(*replies))
+    with TestClient(service.app) as agent:
+        started = agent.post("/rounds", json={"handler_id": "HND-01"})
+        assert started.json() == {"status": "starting"}
+    page = api.get("/api/rounds").json()
+    assert page["rounds"][0]["stage"] == "waiting_for_change"
+    assert not service.running.locked()
+
+
+def test_an_approval_is_refused_while_a_dispatch_runs_and_nothing_is_recorded(api):
+    created = api.post(
+        "/api/runs/rounds", json={"thread_id": "round-busy", "started_by": "HND-01"}
+    ).json()
+    round_id = created["round_id"]
+    proposal = {"kind": "recipe", "args": {"recipe": "Better", "reason": "R"}}
+    api.post(f"/api/runs/rounds/{round_id}/proposal", json=proposal)
+    with TestClient(service.app) as agent:
+        with service.running:
+            service.working_on["what"] = "A dispatch"
+            body = {"decision": "approve", "message": "", "handler_id": "HND-01"}
+            refused = agent.post(f"/rounds/{round_id}/decision", json=body)
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "A dispatch is running. Try again after it."
+    state = api.get(f"/api/runs/rounds/{round_id}").json()
+    assert state["stage"] == "waiting_for_recipe"
+    assert state["proposal"]["args"]["recipe"] == "Better"

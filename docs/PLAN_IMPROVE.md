@@ -28,13 +28,13 @@ This plan is ticked off here. Each phase ships with tests on stub models and a s
 - Tables: `rounds` (recipe version, settings snapshot, version tried, reason, before and after scores, verdict and why, approvals, cost, stage, thread id). Proposals and decisions are recorded per round.
 - `backend/improve.py`: version scores (only whole-set evaluations from rounds), `compare`/`keep_or_roll_back` as in the lab, plus "no grade means rolled back". The spending estimate and the limit check. The improver's view: eval-set misses and the 5 least-well-explained right claims, with no held-out data except scores.
 - Routes: start a round, stop it, approve, reject, the round list and details, all senior-only. A stopped round refuses further writes.
-- [ ] Every "What done looks like" rule test listed for kept/rolled back, scores, the view, the limit and stop/settings snapshot passes.
+- [x] Every "What done looks like" rule test listed for kept/rolled back, scores, the view, the limit and stop/settings snapshot passes.
 
 ## Phase 5: The improver agent and its page
 - `agent/improver.py`: `create_agent` on Luna at medium with `parallel_tool_calls=False`, a model-call cap, and `HumanInTheLoopMiddleware` on its own `PostgresSaver` with sync durability. A new thread per round, one Langfuse session per round, and the four tools from the lab through `agent/improver_api.py`.
 - The service: round start, approve and reject, the first evaluations, then `run_evaluation` through the dispatcher in a fresh `contextvars.Context`, under the one-run lock. Out-of-allowed proposals bounce back to the improver. A restart resumes a waiting round.
 - Improvement page: the live stage (evaluations n of 3, working, waiting, verdict, recipe waiting, finished or stopped), the proposal diff with model and effort before and after, approve or reject with a reason, rounds newest first, an SVG chart of held-out accuracy and grade, and the recipe versions.
-- [ ] Rejected reason reaches the improver; approval refused while a dispatch runs, nothing recorded; e2e approves a proposal played out via the API; the claim agent's client still can't reach scores (existing test kept).
+- [x] Rejected reason reaches the improver; approval refused while a dispatch runs, nothing recorded; e2e approves a proposal played out via the API; the claim agent's client still can't reach scores (existing test kept).
 
 ## Phase 6: Enterprise look, docs, live runs
 - A shared page header, spacing, active nav, right-aligned numbers with units, status chips, consistent buttons, an in-app confirm dialog, and loading, empty and error states, all to BRAND.md in light and dark.

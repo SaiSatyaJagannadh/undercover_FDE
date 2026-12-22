@@ -21,10 +21,15 @@ def post(path: str, body: dict[str, Any] | None = None) -> httpx.Response:
 
 def resume(claim_id: str) -> None:
     """Ask the agent's service to pick a signed-off claim back up."""
+    # If it can't be reached, the sign-off stands; the next dispatch picks it up.
+    tell(f"/claims/{claim_id}/resume")
+
+
+def tell(path: str) -> None:
+    """Tell the agent's service something that stands whether or not it hears."""
     try:
-        post(f"/claims/{claim_id}/resume")
+        post(path)
     except httpx.HTTPError as error:
-        # The sign-off stands; the next dispatch picks the claim up.
         log.warning("The agent's service could not be reached: %s", error)
 
 

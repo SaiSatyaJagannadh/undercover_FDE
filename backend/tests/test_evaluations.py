@@ -21,7 +21,7 @@ def client():
 
 
 def evaluation(client, dataset="evaluation", tiny=False):
-    body = {**SETTINGS, "dataset": dataset, "tiny": tiny}
+    body = {**SETTINGS, "dataset": dataset, "tiny": tiny, "round_id": None}
     return client.post("/api/runs/evaluations", json=body).json()
 
 

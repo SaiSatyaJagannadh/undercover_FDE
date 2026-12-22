@@ -1,5 +1,5 @@
-"""The agent's service: it starts dispatches and evaluations, and picks claims
-up after a sign-off.
+"""The agent's service: it starts dispatches, evaluations and the improver's rounds,
+and picks claims up after a sign-off.
 
 npm run dev starts it on port 8002, beside the backend and the dashboard. The
 backend asks it to start a run, and it answers at once, then creates the run
@@ -16,10 +16,12 @@ import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from agent import dispatcher, main
+from agent import dispatcher, improver, main
 
-# Held while a dispatch or evaluation works, so only one runs at a time.
+# Held while a dispatch, an evaluation or a stretch of the improver's work runs, so
+# only one runs at a time. A round's evaluations are part of its own work.
 running = threading.Lock()
+working_on = {"what": "Nothing"}
 
 
 class DispatchStart(BaseModel):
@@ -29,6 +31,16 @@ class DispatchStart(BaseModel):
 class EvaluationStart(DispatchStart):
     dataset: Literal["evaluation", "held_out"]
     tiny: bool = Field(description="Only the set's five tiny claims")
+
+
+class RoundStart(BaseModel):
+    handler_id: str
+
+
+class RoundDecision(BaseModel):
+    decision: Literal["approve", "reject"]
+    message: str = Field(description="A rejection's reason, or empty")
+    handler_id: str
 
 
 def stop_left_running() -> None:
@@ -70,10 +82,15 @@ def work(claim_id: str) -> None:
     print(main.work_claim(claim_id, None), flush=True)
 
 
-def in_turn(tasks: BackgroundTasks, run: Callable[..., Any], *args: Any) -> None:
-    """Start a run in the background, or refuse while another is working."""
+def in_turn(
+    tasks: BackgroundTasks, what: str, run: Callable[..., Any], *args: Any
+) -> None:
+    """Start work in the background, or refuse, saying what is running."""
     if not running.acquire(blocking=False):
-        raise HTTPException(409, "A dispatch or evaluation is already running")
+        raise HTTPException(
+            409, f"{working_on['what']} is running. Try again after it."
+        )
+    working_on["what"] = what
     tasks.add_task(release_after, run, *args)
 
 
@@ -87,12 +104,48 @@ def release_after(run: Callable[..., Any], *args: Any) -> None:
 @app.post("/dispatches", operation_id="start_dispatch")
 def start_dispatch(start: DispatchStart, tasks: BackgroundTasks) -> dict[str, str]:
     """Dispatch every claim in progress or waiting, N at once, in the background."""
-    in_turn(tasks, dispatcher.dispatch, start.n)
+    in_turn(tasks, "A dispatch", dispatcher.dispatch, start.n)
     return {"status": "starting"}
 
 
 @app.post("/evaluations", operation_id="start_evaluation")
 def start_evaluation(start: EvaluationStart, tasks: BackgroundTasks) -> dict[str, str]:
     """Evaluate copies of a labelled set, N at once, in the background."""
-    in_turn(tasks, dispatcher.evaluate, start.n, start.dataset, start.tiny)
+    in_turn(
+        tasks, "An evaluation", dispatcher.evaluate, start.n, start.dataset, start.tiny
+    )
     return {"status": "starting"}
+
+
+@app.post("/rounds", operation_id="start_round")
+def start_round(start: RoundStart, tasks: BackgroundTasks) -> dict[str, str]:
+    """Start an improvement round in the background."""
+    in_turn(tasks, "An improvement round", improver.start, start.handler_id)
+    return {"status": "starting"}
+
+
+@app.post("/rounds/{round_id}/decision", operation_id="decide_proposal")
+def decide_proposal(
+    round_id: int, decision: RoundDecision, tasks: BackgroundTasks
+) -> dict[str, str]:
+    """Record a handler's decision on a round's proposal, then resume the improver."""
+    in_turn(
+        tasks,
+        f"Round {round_id}",
+        improver.decide,
+        round_id,
+        decision.decision,
+        decision.message,
+        decision.handler_id,
+    )
+    return {"status": "resuming"}
+
+
+@app.post("/rounds/{round_id}/stop", operation_id="stop_round")
+def stop_round(round_id: int) -> dict[str, str]:
+    """A round the backend has stopped: its work in hand ends, and nothing more starts.
+
+    The backend refuses anything the round records, and its improver makes no more
+    model calls, so there is nothing to do here but say so.
+    """
+    return {"status": f"Round {round_id} stops once its work in hand ends"}

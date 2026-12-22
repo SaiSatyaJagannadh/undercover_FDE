@@ -102,6 +102,9 @@ Table(
     Column("finished_at", Text),
     # The version of the claim agent's configuration the run used.
     Column("version", Integer),
+    # Set on an improvement round's evaluations, and when its limit cut one short.
+    Column("round_id", Integer),
+    Column("cut_short", Integer, server_default="0"),
 )
 Table(
     "run_claims",
@@ -192,6 +195,45 @@ Table(
     Column("approved_by", Text),
     Column("created_at", Text),
 )
+# The improver's rounds: where each has got to, what it tried and what it cost.
+Table(
+    "rounds",
+    metadata,
+    Column("round_id", Integer, primary_key=True, autoincrement=True),
+    Column("thread_id", Text),
+    # first_evaluations, improving, waiting_for_change, evaluating, verdict,
+    # waiting_for_recipe, finished or stopped.
+    Column("stage", Text),
+    Column("evaluations_done", Integer, server_default="0"),
+    Column("recipe_version", Integer),
+    Column("base_version", Integer),
+    # The settings as they stood when the round started.
+    Column("settings", Text),
+    Column("version_tried", Integer),
+    Column("reason", Text),
+    Column("before", Text),
+    Column("after", Text),
+    Column("verdict", Text),
+    Column("why", Text),
+    # A proposal waiting for a handler, as JSON.
+    Column("proposal", Text),
+    Column("improver_cost", Double, server_default="0"),
+    Column("started_by", Text),
+    Column("started_at", Text),
+    Column("finished_at", Text),
+)
+# What happened in a round, and who approved or rejected what and when.
+Table(
+    "round_events",
+    metadata,
+    Column("event_id", Integer, primary_key=True, autoincrement=True),
+    Column("round_id", Integer),
+    Column("at", Text),
+    Column("kind", Text),
+    Column("text", Text),
+    Column("handler_id", Text),
+)
+
 # The platform's settings, each a JSON value, and who changed them and when.
 Table(
     "settings", metadata, Column("name", Text, primary_key=True), Column("value", Text)
@@ -214,6 +256,8 @@ ADDED_COLUMNS = [
     ("handlers", "email TEXT"),
     ("decisions", "approval_limit DOUBLE PRECISION"),
     ("agent_runs", "version INTEGER"),
+    ("agent_runs", "round_id INTEGER"),
+    ("agent_runs", "cut_short INTEGER DEFAULT 0"),
     ("handler_decisions", "reason TEXT"),
     ("handler_decisions", "reference TEXT"),
 ]

@@ -70,6 +70,7 @@ def test_a_new_approval_limit_applies_to_the_next_decision(client):
 def test_a_run_records_its_version(client, kind):
     body = {"n": 3, "version": 1, "model": "openai/gpt-6-luna"}
     body |= {"reasoning_effort": "low", "dataset": "evaluation", "tiny": True}
+    body |= {"round_id": None}
     run = client.post(f"/api/runs/{kind}", json=body).json()
     assert client.get(f"/api/runs/{run['run_id']}").json()["version"] == 1
 

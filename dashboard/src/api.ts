@@ -324,3 +324,97 @@ export interface SettingsPage {
   models_allowed: ModelAllowed[];
   changes: SettingsChange[];
 }
+
+export type Stage =
+  | "first_evaluations"
+  | "improving"
+  | "waiting_for_change"
+  | "evaluating"
+  | "verdict"
+  | "waiting_for_recipe"
+  | "finished"
+  | "stopped";
+
+export interface RoundEvent {
+  at: string;
+  kind: string;
+  text: string;
+  handler: string | null;
+}
+
+export interface HeldOutScores {
+  runs: number;
+  accuracy: number;
+  grade: number | null;
+  cost_per_claim: number;
+}
+
+export type RoundVerdict = "kept" | "rolled_back" | null;
+
+export interface Round {
+  round_id: number;
+  stage: Stage;
+  evaluations_done: number;
+  recipe_version: number;
+  base_version: number;
+  settings: PlatformSettings;
+  version_tried: number | null;
+  reason: string | null;
+  before: HeldOutScores | null;
+  after: HeldOutScores | null;
+  verdict: RoundVerdict;
+  why: string | null;
+  proposal: {
+    kind: "change" | "recipe";
+    args: Record<string, string>;
+    changes: Change[];
+    model_before?: string;
+    reasoning_effort_before?: string;
+  } | null;
+  started_by: string;
+  started_at: string;
+  finished_at: string | null;
+  events: RoundEvent[];
+  evaluations: { run_id: number; dataset: string; status: string }[];
+  spent: {
+    improver: number;
+    evaluations: number;
+    judge: number;
+    total: number;
+  };
+}
+
+export interface ChartPoint {
+  version: number;
+  accuracy: number;
+  grade: number | null;
+  verdict: RoundVerdict;
+}
+
+export interface Rounds {
+  rounds: Round[];
+  open: number | null;
+  chart: ChartPoint[];
+}
+
+export interface Recipe {
+  version: number;
+  recipe: string;
+  reason: string;
+  proposed_by: string;
+  approved_by: string | null;
+  created_at: string;
+  changes: Change[];
+}
+
+/** What each stage of a round means, as the Improvement page says it. */
+export const STAGES: Record<Stage, string> = {
+  first_evaluations: "Evaluating the current version",
+  improving: "The improver is working",
+  waiting_for_change: "Waiting for a handler to review a change",
+  evaluating: "Evaluating the new version",
+  verdict: "Kept or rolled back by the rule",
+  waiting_for_recipe: "Waiting for a handler to review a new recipe",
+  finished: "Finished",
+  stopped: "Stopped",
+};

@@ -4,6 +4,7 @@ import { EvaluationView } from "./EvaluationView";
 import { Configuration } from "./Configuration";
 import { Queue } from "./Queue";
 import { Scoreboard } from "./Scoreboard";
+import { Improvement } from "./Improvement";
 import { Settings } from "./Settings";
 import { SignIn } from "./SignIn";
 import { getSignedIn, type Handler } from "./api";
@@ -28,6 +29,7 @@ function useHash() {
 const PAGES = [
   ["#/", "Queue"],
   ["#/scoreboard", "Scoreboard"],
+  ["#/improvement", "Improvement"],
   ["#/configuration", "Configuration"],
   ["#/settings", "Settings"],
 ] as const;
@@ -103,6 +105,7 @@ function page(hash: string, claimId: string | undefined) {
   if (claimId) return <ClaimView claimId={claimId} />;
   if (hash === "#/configuration") return <Configuration />;
   if (hash === "#/settings") return <Settings />;
+  if (hash === "#/improvement") return <Improvement />;
   if (hash === "#/scoreboard") return <Scoreboard />;
   const evaluationId = /^#\/evaluations\/(\d+)$/.exec(hash)?.[1];
   if (evaluationId) return <EvaluationView runId={evaluationId} />;

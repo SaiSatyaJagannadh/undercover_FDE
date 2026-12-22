@@ -7,6 +7,7 @@ from signins import as_handler, judged
 
 SETTINGS = {"n": 5, "version": 1, "model": "openai/gpt-6-luna"}
 SETTINGS |= {"reasoning_effort": "low", "dataset": "evaluation", "tiny": True}
+SETTINGS |= {"round_id": None}
 CLAIM = {
     "decision": "approve",
     "reason": "Covered.",
