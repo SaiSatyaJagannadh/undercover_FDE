@@ -1,3 +1,5 @@
+import { accessToken } from "./auth";
+
 export type Status =
   | "waiting"
   | "in_progress"
@@ -188,24 +190,38 @@ export function cost(amount: number): string {
   return `$${amount.toFixed(4)}`;
 }
 
-/** Post to the backend; a refusal comes back as its detail. */
+/** Post a handler's action to the backend, signed in; a refusal comes back as its detail. */
 export async function post(url: string, body: unknown): Promise<string | null> {
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${await accessToken()}`,
+    },
     body: JSON.stringify(body),
   });
   if (response.ok) return null;
   const refusal = (await response.json()) as { detail?: unknown };
   return typeof refusal.detail === "string"
     ? refusal.detail
-    : `The start was refused (${String(response.status)}).`;
+    : `The request was refused (${String(response.status)}).`;
+}
+
+/** Get from the backend as the signed-in handler. */
+export async function getSignedIn<T>(url: string): Promise<T> {
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${await accessToken()}` },
+  });
+  if (!response.ok)
+    throw new Error(`${url} returned ${String(response.status)}`);
+  return (await response.json()) as T;
 }
 
 export interface Handler {
   handler_id: string;
   name: string;
   role: string;
+  email: string;
   can_approve_over_limit: boolean;
 }
 

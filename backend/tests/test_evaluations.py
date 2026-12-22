@@ -4,13 +4,14 @@ from fastapi.testclient import TestClient
 
 from backend import agent_service, db
 from backend.main import app
+from signins import as_handler
 
 SETTINGS = {"n": 5, "model": "openai/gpt-6-luna", "reasoning_effort": "low"}
 
 
 @pytest.fixture
 def client():
-    with TestClient(app) as client:
+    with TestClient(app, headers=as_handler()) as client:
         yield client
 
 
@@ -75,9 +76,7 @@ def test_nobody_can_sign_off_a_copy(client):
         },
     )
     assert decided.json()["status"] == "waiting_for_signoff"
-    refused = client.post(
-        f"/api/claims/{copy_id}/sign-off", json={"handler_id": "HND-01"}
-    )
+    refused = client.post(f"/api/claims/{copy_id}/sign-off")
     assert refused.status_code == 409
     assert refused.json()["detail"] == f"{copy_id} is an evaluation's copy"
 

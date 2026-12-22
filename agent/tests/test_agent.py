@@ -11,6 +11,7 @@ from agent import __main__ as cli
 from agent import main
 from agent.tests.conftest import BrokenModel, StoppedModel, script, stub, tool_call
 from backend import db
+from signins import as_handler
 
 
 def claim(api, claim_id="CLM-1001"):
@@ -40,7 +41,7 @@ def test_payment_over_the_limit_waits_for_signoff(api):
 
 def test_a_sign_off_picks_the_claim_up_and_pays_it_once(api):
     main.work_claim("CLM-1001", None, stub(*script(payout=1250.0)))
-    api.post("/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"})
+    api.post("/api/claims/CLM-1001/sign-off", headers=as_handler())
     assert claim(api)["status"] == "in_progress"
     # The model is not called again: the graph carries on from where it waited.
     line = main.work_claim("CLM-1001", None, stub())
@@ -244,7 +245,7 @@ def test_each_model_call_is_recorded_with_its_run(api):
 def test_working_time_leaves_out_the_wait_for_a_sign_off(api):
     main.work_claim("CLM-1001", 7, stub(*script(payout=1250.0)))
     time.sleep(1.2)
-    api.post("/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"})
+    api.post("/api/claims/CLM-1001/sign-off", headers=as_handler())
     main.work_claim("CLM-1001", None, stub())
     spans = records("work_spans")
     assert [span["run_id"] for span in spans] == [7, None]

@@ -51,12 +51,16 @@ Table(
     # Set on an evaluation's copy of a claim, which never shows in the queue.
     Column("evaluation_id", Integer),
 )
-for name, key in [
-    ("policies", "policy_id"),
-    ("customers", "customer_id"),
-    ("handlers", "handler_id"),
-]:
+for name, key in [("policies", "policy_id"), ("customers", "customer_id")]:
     Table(name, metadata, Column(key, Text, primary_key=True), Column("record", Text))
+Table(
+    "handlers",
+    metadata,
+    Column("handler_id", Text, primary_key=True),
+    Column("record", Text),
+    # A signed-in handler is found by the email on their token.
+    Column("email", Text, unique=True),
+)
 Table(
     "decisions",
     metadata,
@@ -146,6 +150,7 @@ ADDED_COLUMNS = [
     ("claims", "attempts INTEGER DEFAULT 0"),
     ("claims", "started_at TEXT"),
     ("claims", "evaluation_id INTEGER"),
+    ("handlers", "email TEXT"),
 ]
 
 
@@ -204,6 +209,7 @@ def init() -> None:
         metadata.create_all(conn)
         if conn.execute(text("SELECT COUNT(*) FROM claims")).scalar() == 0:
             seed(conn)
+        add_emails(conn)
         if conn.execute(text("SELECT COUNT(*) FROM eval_claims")).scalar() == 0:
             seed_evaluations(conn)
 
@@ -227,6 +233,24 @@ def add_columns(conn: Connection) -> None:
         names = [c["name"] for c in existing.get_columns(table)]
         if column.split()[0] not in names:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column}"))
+
+
+def add_emails(conn: Connection) -> None:
+    """Give handlers seeded before sign-in their email, for finding who signed in."""
+    conn.execute(
+        text(
+            "UPDATE handlers SET email = :email, record = :record"
+            " WHERE handler_id = :handler_id AND email IS NULL"
+        ),
+        [
+            {
+                "handler_id": h["handler_id"],
+                "email": h["email"],
+                "record": json.dumps(h),
+            }
+            for h in load("handlers.json")
+        ],
+    )
 
 
 def seed_evaluations(conn: Connection) -> None:
@@ -285,12 +309,25 @@ def seed(conn: Connection) -> None:
     for table, key, name in [
         ("policies", "policy_id", "policies.json"),
         ("customers", "customer_id", "customers.json"),
-        ("handlers", "handler_id", "handlers.json"),
     ]:
         conn.execute(
             text(f"INSERT INTO {table} VALUES (:key, :record)"),  # noqa: S608
             [{"key": r[key], "record": json.dumps(r)} for r in load(name)],
         )
+    conn.execute(
+        text(
+            "INSERT INTO handlers (handler_id, record, email)"
+            " VALUES (:handler_id, :record, :email)"
+        ),
+        [
+            {
+                "handler_id": h["handler_id"],
+                "record": json.dumps(h),
+                "email": h["email"],
+            }
+            for h in load("handlers.json")
+        ],
+    )
 
 
 if __name__ == "__main__":

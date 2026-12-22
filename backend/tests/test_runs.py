@@ -4,11 +4,12 @@ from fastapi.testclient import TestClient
 
 from backend import agent_service
 from backend.main import app
+from signins import as_handler
 
 
 @pytest.fixture
 def client():
-    with TestClient(app) as client:
+    with TestClient(app, headers=as_handler()) as client:
         yield client
 
 

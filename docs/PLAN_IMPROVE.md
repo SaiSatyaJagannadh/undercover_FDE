@@ -9,7 +9,7 @@ This plan is ticked off here. Each phase ships with tests on stub models and a s
 - `backend/auth.py`: `PyJWKClient` on `VITE_SUPABASE_URL/auth/v1/.well-known/jwks.json`, audience `authenticated`, finds the handler by email. A `Handler` dependency goes on `start_dispatch`, `start_evaluation` and `sign_off_claim`, and later on every new handler action. `sign_off_claim` drops `handler_id`.
 - Dashboard: `@supabase/supabase-js` with `signInWithPassword`, a sign-in page, the header showing who is signed in plus a Sign out button, and the token sent on every action. SignOffForm uses the signed-in handler.
 - e2e: an Auth stand-in that signs tokens with its own key, serves JWKS and answers CORS. Every spec signs in.
-- [ ] Every handler action is refused (401) without a valid token. A sign-off over the limit is refused (403) for Marcus. All the existing tests and e2e specs pass signed in.
+- [x] Every handler action is refused (401) without a valid token. A sign-off over the limit is refused (403) for Marcus. All the existing tests and e2e specs pass signed in.
 
 ## Phase 2: Configuration versions and Settings
 - Tables: `config_versions` (instructions, model, effort, reason, proposed_by, approved_by, at), `recipes`, `settings` (with a change log), `models.json` in `data/`. Seeding makes version 1 of each (Luna at low; recipe from `backend/instructions/recipe.md`). Runs record `version`.

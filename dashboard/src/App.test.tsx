@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { onSignIn, signIn, signOut } from "./auth";
 import type { Claim, Policy } from "./api";
 import { claim, decision, run, stubApi, summary } from "./testing";
 
@@ -75,25 +76,25 @@ const waiting: Claim = {
   },
 };
 
-const handlers = [
-  {
-    handler_id: "HND-01",
-    name: "Dana Whitfield",
-    role: "Senior",
-    can_approve_over_limit: true,
-  },
-  {
-    handler_id: "HND-02",
-    name: "Marcus Oyelaran",
-    role: "Handler",
-    can_approve_over_limit: true,
-  },
-];
+const dana = {
+  handler_id: "HND-01",
+  name: "Dana Whitfield",
+  role: "Senior Claims Handler",
+  email: "dana.whitfield@undercover.example",
+  can_approve_over_limit: true,
+};
+const marcus = {
+  ...dana,
+  handler_id: "HND-02",
+  name: "Marcus Oyelaran",
+  role: "Claims Handler",
+  can_approve_over_limit: false,
+};
 
 it("signs off an approval over the limit", async () => {
   const routes: Record<string, unknown> = {
     "/api/claims/CLM-1001": waiting,
-    "/api/handlers": handlers,
+    "/api/me": dana,
     "/api/claims/CLM-1001/sign-off": { status: "paid" },
   };
   const fetchMock = stubApi(routes);
@@ -102,29 +103,79 @@ it("signs off an approval over the limit", async () => {
   expect(
     await screen.findByText("Waiting for sign-off", { selector: "h3" }),
   ).toBeDefined();
-  fireEvent.change(await screen.findByRole("combobox"), {
-    target: { value: "HND-02" },
-  });
   routes["/api/claims/CLM-1001"] = {
     ...claim,
     decision: {
       ...decision,
       payout: 1250,
       paid_amount: 1250,
-      signed_off_by: "HND-02",
+      signed_off_by: "HND-01",
       signed_off_at: "2026-12-15T03:15:00+00:00",
     },
   };
   fireEvent.click(screen.getByRole("button", { name: "Approve and sign off" }));
-  expect(await screen.findByText(/Signed off by HND-02/)).toBeDefined();
+  expect(await screen.findByText(/Signed off by HND-01/)).toBeDefined();
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/claims/CLM-1001/sign-off",
-    expect.objectContaining({ body: JSON.stringify({ handler_id: "HND-02" }) }),
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: "Bearer test-token",
+      }) as unknown,
+    }),
+  );
+});
+
+it("tells a handler who can't sign off over the limit why", async () => {
+  stubApi({ "/api/claims/CLM-1001": waiting, "/api/me": marcus });
+  window.location.hash = "#/claims/CLM-1001";
+  render(<App />);
+  expect(
+    await screen.findByText(/You can't sign off this payout/),
+  ).toBeDefined();
+  expect(
+    screen.queryByRole("button", { name: "Approve and sign off" }),
+  ).toBeNull();
+});
+
+it("shows who is signed in and signs out", async () => {
+  stubApi({
+    "/api/claims": [],
+    "/api/dispatches/latest": null,
+    "/api/me": dana,
+  });
+  render(<App />);
+  expect(await screen.findByText("Dana Whitfield")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(signOut).toHaveBeenCalled();
+});
+
+it("asks for a sign-in before any page", async () => {
+  vi.mocked(onSignIn).mockImplementationOnce((callback) => {
+    callback(false);
+    return () => undefined;
+  });
+  vi.mocked(signIn).mockResolvedValueOnce("Invalid login credentials");
+  stubApi({});
+  render(<App />);
+  expect(screen.queryByRole("link", { name: "Queue" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Email address"), {
+    target: { value: "dana.whitfield@undercover.example" },
+  });
+  fireEvent.change(screen.getByLabelText("Password"), {
+    target: { value: "wrong" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Invalid login credentials",
+  );
+  expect(signIn).toHaveBeenCalledWith(
+    "dana.whitfield@undercover.example",
+    "wrong",
   );
 });
 
 it("says when a sign-off is refused", async () => {
-  stubApi({ "/api/claims/CLM-1001": waiting, "/api/handlers": handlers });
+  stubApi({ "/api/claims/CLM-1001": waiting, "/api/me": dana });
   window.location.hash = "#/claims/CLM-1001";
   render(<App />);
   const button = await screen.findByRole("button", {
@@ -319,7 +370,7 @@ it("reviews and approves a payout from the queue page", async () => {
       },
     ],
     "/api/dispatches/latest": null,
-    "/api/handlers": handlers,
+    "/api/me": dana,
     "/api/claims/CLM-1003/sign-off": { status: "paid" },
   });
   render(<App />);
@@ -347,7 +398,7 @@ it("reviews and approves a payout from the queue page", async () => {
 it("closes the review popup", async () => {
   stubApi({
     "/api/claims": [{ ...summary, status: "waiting_for_signoff" }],
-    "/api/handlers": handlers,
+    "/api/me": dana,
   });
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Review" }));

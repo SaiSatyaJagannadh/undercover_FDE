@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
-from backend import agent_service, db, payout, score
+from backend import agent_service, auth, db, payout, score
 
 INSTRUCTIONS = Path(__file__).parent / "instructions"
 DOCUMENTS = {
@@ -36,10 +37,6 @@ class Decision(BaseModel):
 
 class Payment(BaseModel):
     amount: float = Field(description="US dollars, the approved payout")
-
-
-class SignOff(BaseModel):
-    handler_id: str
 
 
 class Failure(BaseModel):
@@ -98,6 +95,30 @@ def get_db() -> Iterator[Connection]:
 
 
 Conn = Annotated[Connection, Depends(get_db)]
+
+
+Bearer = Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]
+
+
+def signed_in(credentials: Bearer, conn: Conn) -> dict[str, Any]:
+    """The handler whose Supabase sign-in came with the request."""
+    email = auth.email_of(credentials.credentials)
+    row = one(conn, "SELECT record FROM handlers WHERE email = :email", email=email)
+    if row is None:
+        raise HTTPException(403, f"{email} isn't one of our handlers")
+    return json.loads(row["record"])
+
+
+Handler = Annotated[dict[str, Any], Depends(signed_in)]
+
+
+def senior(handler: dict[str, Any], action: str) -> None:
+    """Refuse an action to a handler who can't sign off payouts over the limit."""
+    if not handler["can_approve_over_limit"]:
+        raise HTTPException(
+            403,
+            f"Only a handler who can sign off payouts over the limit can {action}",
+        )
 
 
 def one(conn: Connection, sql: str, **params: Any) -> dict[str, Any] | None:
@@ -280,6 +301,12 @@ def list_handlers(conn: Conn) -> list[dict[str, Any]]:
     return [json.loads(row["record"]) for row in handlers]
 
 
+@app.get("/api/me", operation_id="get_signed_in_handler")
+def get_signed_in_handler(handler: Handler) -> dict[str, Any]:
+    """Get the signed-in handler."""
+    return handler
+
+
 @app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
 def start_claim(claim_id: str, conn: Conn) -> dict[str, str]:
     """Mark a waiting claim as in progress, counting the attempt."""
@@ -351,13 +378,13 @@ def add_run_claims(conn: Connection, run_id: int, claims: list[str]) -> None:
 
 
 @app.post("/api/dispatches", operation_id="start_dispatch")
-def start_dispatch(start: DispatchStart) -> dict[str, Any]:
+def start_dispatch(start: DispatchStart, _: Handler) -> dict[str, Any]:
     """Ask the agent's service to dispatch the queue with N claim agents at once."""
     return agent_service.start("/dispatches", start.model_dump())
 
 
 @app.post("/api/evaluations", operation_id="start_evaluation")
-def start_evaluation(start: EvaluationStart) -> dict[str, Any]:
+def start_evaluation(start: EvaluationStart, _: Handler) -> dict[str, Any]:
     """Ask the agent's service to evaluate a labelled set with N claim agents."""
     return agent_service.start("/evaluations", start.model_dump())
 
@@ -667,7 +694,7 @@ def pay_claim(claim_id: str, payment: Payment, conn: Conn) -> dict[str, Any]:
 
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
 def sign_off_claim(
-    claim_id: str, sign_off: SignOff, conn: Conn, tasks: BackgroundTasks
+    claim_id: str, handler: Handler, conn: Conn, tasks: BackgroundTasks
 ) -> dict[str, str]:
     """Sign off an approval over the limit; the agent picks the claim up and pays."""
     if status_of(conn, claim_id) != "waiting_for_signoff":
@@ -678,14 +705,12 @@ def sign_off_claim(
         id=claim_id,
     ):
         raise HTTPException(409, f"{claim_id} is an evaluation's copy")
-    handler = record(conn, "handlers", "handler_id", sign_off.handler_id)
-    if not handler["can_approve_over_limit"]:
-        raise HTTPException(403, f"{handler['name']} cannot sign off this payout")
+    senior(handler, "sign off a payout over the limit")
     run_sql(
         conn,
         "UPDATE decisions SET signed_off_by = :handler, signed_off_at = :at"
         " WHERE claim_id = :id",
-        handler=sign_off.handler_id,
+        handler=handler["handler_id"],
         at=now(),
         id=claim_id,
     )

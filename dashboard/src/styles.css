@@ -423,3 +423,48 @@ tr.miss td {
   color: var(--raspberry);
   font-weight: 600;
 }
+
+.signed-in {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-left: 1.5rem;
+}
+
+.muted {
+  opacity: 0.75;
+}
+
+.error {
+  color: var(--raspberry);
+  font-weight: 600;
+}
+
+.notice {
+  background: color-mix(in srgb, var(--marigold) 22%, transparent);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+}
+
+.sign-in {
+  display: grid;
+  place-items: center;
+  min-height: 70vh;
+}
+
+.sign-in form {
+  display: grid;
+  gap: 1rem;
+  width: min(24rem, 100%);
+}
+
+.sign-in label {
+  display: grid;
+  gap: 0.35rem;
+  font-weight: 600;
+}
+
+.sign-in input {
+  font: inherit;
+  padding: 0.5rem 0.65rem;
+}

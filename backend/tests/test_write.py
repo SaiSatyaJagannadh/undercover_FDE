@@ -1,18 +1,17 @@
-import json
-
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from backend import agent_service, db
 from backend.main import app
+from signins import DANA, MARCUS, as_handler
 
 CLAIM = "/api/claims/CLM-1001"
 
 
 @pytest.fixture
 def client():
-    with TestClient(app) as client:
+    with TestClient(app, headers=as_handler()) as client:
         yield client
 
 
@@ -33,8 +32,8 @@ def pay(client, amount):
     return client.post(f"{CLAIM}/payment", json={"amount": amount})
 
 
-def sign_off(client, handler_id="HND-01"):
-    return client.post(f"{CLAIM}/sign-off", json={"handler_id": handler_id})
+def sign_off(client, email=DANA):
+    return client.post(f"{CLAIM}/sign-off", headers=as_handler(email))
 
 
 def claim(client):
@@ -123,19 +122,28 @@ def test_refusals(client):
 
 def test_sign_off_needs_a_handler_who_can(client):
     decide(client, payout=1250.0)
-    assert sign_off(client, "HND-99").status_code == 404
-    with db.connect() as conn:
-        handler = json.loads(
-            conn.execute(
-                text("SELECT record FROM handlers WHERE handler_id = 'HND-03'")
-            ).scalar_one()
-        )
-        handler["can_approve_over_limit"] = False
-        conn.execute(
-            text("UPDATE handlers SET record = :record WHERE handler_id = 'HND-03'"),
-            {"record": json.dumps(handler)},
-        )
-    assert sign_off(client, "HND-03").status_code == 403
+    assert sign_off(client, "someone@example.com").status_code == 403
+    refused = sign_off(client, MARCUS)
+    assert refused.status_code == 403
+    assert "over the limit" in refused.json()["detail"]
+    assert claim(client)["decision"]["signed_off_by"] is None
+
+
+def test_every_handler_action_needs_a_sign_in():
+    expired = {"Authorization": "Bearer not-a-token"}
+    wrong_audience = as_handler(audience="anon")
+    with TestClient(app) as client:
+        for path in [
+            "/api/dispatches",
+            "/api/evaluations",
+            f"{CLAIM}/sign-off",
+        ]:
+            assert client.post(path, json={}).status_code == 401
+            assert client.post(path, json={}, headers=expired).status_code == 401
+            assert client.post(path, headers=wrong_audience).status_code == 401
+        assert client.get("/api/me").status_code == 401
+        me = client.get("/api/me", headers=as_handler(MARCUS)).json()
+        assert (me["name"], me["can_approve_over_limit"]) == ("Marcus Oyelaran", False)
 
 
 def test_queue_shows_the_decision(client):

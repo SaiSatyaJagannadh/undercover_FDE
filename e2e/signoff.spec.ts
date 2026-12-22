@@ -1,7 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { MARCUS, asHandler, expect, signIn, test } from "./fixtures";
 import { E2E_AGENT, E2E_BACKEND } from "../playwright.config";
 
 test("a handler signs off an approval over the limit", async ({
+  browser,
   page,
   request,
 }) => {
@@ -20,6 +21,23 @@ test("a handler signs off an approval over the limit", async ({
       await request.post(`${claim}/payment`, { data: { amount: 1150 } })
     ).status(),
   ).toBe(403);
+
+  // Marcus can't sign off over the limit: the page says why, the backend refuses.
+  const marcus = await browser.newPage();
+  await signIn(marcus, MARCUS);
+  await marcus.goto("/#/claims/CLM-1002");
+  await expect(
+    marcus.getByText("You can't sign off this payout"),
+  ).toBeVisible();
+  await expect(
+    marcus.getByRole("button", { name: "Approve and sign off" }),
+  ).toHaveCount(0);
+  await marcus.close();
+  const refused = await request.post(`${claim}/sign-off`, {
+    headers: await asHandler(request, MARCUS),
+  });
+  expect(refused.status()).toBe(403);
+  expect((await request.post(`${claim}/sign-off`)).status()).toBe(401);
 
   await page.goto("/#/claims/CLM-1002");
   await expect(page.getByText("Waiting for sign-off").first()).toBeVisible();

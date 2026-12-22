@@ -1,6 +1,6 @@
 # Status
 
-The claims platform from `docs/SPEC.md`: the pilot, built to `docs/PLAN.md`; the agent's harness from `docs/HARNESS.md`, built to `docs/PLAN_HARNESS.md`; durable state from `docs/DURABLE.md`, built to `docs/PLAN_DURABLE.md`; and the swarm and scoreboard from `docs/SWARM.md`, built to `docs/PLAN_SWARM.md`.
+The claims platform from `docs/SPEC.md`: the pilot, built to `docs/PLAN.md`; the agent's harness from `docs/HARNESS.md`, built to `docs/PLAN_HARNESS.md`; durable state from `docs/DURABLE.md`, built to `docs/PLAN_DURABLE.md`; and the swarm and scoreboard from `docs/SWARM.md`, built to `docs/PLAN_SWARM.md`. The improver from `docs/IMPROVE.md` is being built to `docs/PLAN_IMPROVE.md`: phase 1, sign-in, is done.
 
 ## Built
 
@@ -15,6 +15,8 @@ The claims platform from `docs/SPEC.md`: the pilot, built to `docs/PLAN.md`; the
 - `dashboard/`: an overview at the top of the queue page: whether the agent is working, on which claim and for how long, and tiles for new claims, claims worked, approved, rejected, referred, waiting for sign-off and left for a handler, with the money paid and waiting. Claims waiting for sign-off are listed with a Review button that opens a popup saying why the payout needs approval, with the agent's reason and an Approve and sign off button. The queue table shows each decision's reason and how long the claim took, or how long it has been working. Then and each claim in full with its decision, payment, policy, steps and the sections the agent read. The queue page starts a dispatch (N from 1 to 25, 3 to start with) and shows the latest dispatch: each claim and where it stands, its model cost and time, and its summary once finished. A Scoreboard page starts an evaluation (N, the set, whole or tiny) and lists the evaluations with every measure, each opening to its claims beside the handlers' decisions, the misses marked. Both pages refresh every 2 seconds. An approval over $1,000.00 has a Sign off button; the claim page says who signed off and when. Instructions shows the claim agent's instructions, read only. A copy's page has no sign-off form. UnderCover's brand, light and dark.
 - `backend/score.py`: the scoreboard's measures from the lab (`decision_accuracy`, `accuracy`, the cost of mistakes, the straight-through rate, cost and time per claim), and `uv run -m backend.score`, which compares the queue's decisions with the handlers'.
 - `e2e/`: Playwright tests on their own backend (port 8100, database `e2e.db`, reseeded each run), dashboard (port 5174) and a stand-in for the agent's service (`e2e/agent-standin.ts`, port 8003), which records each call with its body, so they never reach Supabase or the real agent.
+
+- Sign-in: handlers sign in to the dashboard with email and password through Supabase Auth (`dashboard/src/auth.ts`, no sign-up), and the header shows who is signed in with a Sign out button. `backend/auth.py` checks each action's token against the project's public keys (`VITE_SUPABASE_URL/auth/v1/.well-known/jwks.json`, audience `authenticated`) and finds the handler by email (`GET /api/me`). Starting a dispatch or an evaluation and signing off need a signed-in handler; a sign-off records the signed-in handler and needs `can_approve_over_limit`, which only Dana Whitfield has. The tests sign tokens with a key of their own (`signins.py`), and the end-to-end tests use a stand-in for Supabase Auth (`e2e/auth-standin.ts`, port 8004).
 
 ## Where it stands
 
@@ -33,7 +35,7 @@ uv run -m backend.score     # the agent's decisions beside the handlers'
 npm run check               # every check; needs no .env, Supabase, Langfuse or OpenRouter
 ```
 
-Settings in `.env`: `OPENROUTER_API_KEY`; `DATABASE_URL`, the Supabase session pooler connection string; `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`; optionally `MODEL_NAME`. `UNDERCOVER_AGENT` sets the agent's service address (default `http://127.0.0.1:8002`).
+Settings in `.env`: `OPENROUTER_API_KEY`; `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` and `HANDLER_PASSWORD` for sign-in; `DATABASE_URL`, the Supabase session pooler connection string; `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`; optionally `MODEL_NAME`. `UNDERCOVER_AGENT` sets the agent's service address (default `http://127.0.0.1:8002`).
 
 The agent needs the backend running. It uses `openai/gpt-6-luna` with low reasoning effort, which needs OpenRouter credit; with none, set `MODEL_NAME=openrouter/free` in `.env`. Free models allow 50 requests a day.
 

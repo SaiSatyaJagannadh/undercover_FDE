@@ -7,11 +7,12 @@ from agent import main, service
 from agent.tests.conftest import ClaimModel, script, stub
 from agent.tests.test_dispatcher import only
 from backend import db
+from signins import as_handler
 
 
 def test_a_resume_pays_the_signed_off_claim(api, monkeypatch):
     main.work_claim("CLM-1001", None, stub(*script(payout=1250.0)))
-    api.post("/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"})
+    api.post("/api/claims/CLM-1001/sign-off", headers=as_handler())
     monkeypatch.setattr(main, "model", stub)
     with TestClient(service.app) as agent:
         assert agent.get("/health").json() == {"status": "ok"}
