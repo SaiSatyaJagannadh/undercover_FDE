@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import {
   cost,
   getJson,
+  grade,
   label,
   money,
   percent,
   seconds,
   setName,
+  yesNo,
   type EvaluationDetail,
 } from "./api";
 
@@ -39,7 +41,10 @@ export function EvaluationView({ runId }: Readonly<{ runId: string }>) {
           <span className="mono">{run.model}</span> ({run.reasoning_effort}{" "}
           reasoning). Decision accuracy{" "}
           {percent(run.measures.decision_accuracy)}, accuracy{" "}
-          {percent(run.measures.accuracy)}, {misses} missed.
+          {percent(run.measures.accuracy)}, {misses} missed. The judge's average
+          grade is {grade(run.measures.grade)}, and grading cost{" "}
+          <span className="mono">{cost(run.judge_cost)}</span>, apart from the
+          claim agent's model cost.
         </p>
         <table>
           <thead>
@@ -48,6 +53,9 @@ export function EvaluationView({ runId }: Readonly<{ runId: string }>) {
               <th>Handler</th>
               <th>Agent</th>
               <th>Agent's reason</th>
+              <th>Grade</th>
+              <th>Same grounds</th>
+              <th>Same section</th>
               <th className="number">Cost of the mistake</th>
               <th className="number">Model cost</th>
               <th className="number">Time</th>
@@ -73,6 +81,18 @@ export function EvaluationView({ runId }: Readonly<{ runId: string }>) {
                     </p>
                   )}
                 </td>
+                <td>
+                  {claim.letter ? (
+                    <span className={`status grade-${claim.letter}`}>
+                      {claim.letter}{" "}
+                      <span className="mono">{grade(claim.grade)}</span>
+                    </span>
+                  ) : (
+                    <span className="muted">Not graded</span>
+                  )}
+                </td>
+                <td>{yesNo(claim.same_grounds)}</td>
+                <td>{yesNo(claim.same_section)}</td>
                 <td className="number">{money(claim.mistake_cost)}</td>
                 <td className="number mono">{cost(claim.cost)}</td>
                 <td className="number">{seconds(claim.seconds)}</td>

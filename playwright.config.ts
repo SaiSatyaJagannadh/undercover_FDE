@@ -8,6 +8,8 @@ export const E2E_AGENT = "http://127.0.0.1:8003";
 // A stand-in for Supabase Auth, so the handlers sign in without reaching Supabase.
 export const E2E_AUTH = "http://127.0.0.1:8004";
 export const E2E_PASSWORD = "e2e-password";
+// A stand-in for the judge, so an evaluation is graded without calling Jev.
+export const E2E_JUDGE = "http://127.0.0.1:8005";
 
 export default defineConfig({
   testDir: "e2e",
@@ -23,7 +25,13 @@ export default defineConfig({
         UNDERCOVER_RESET: "1",
         UNDERCOVER_AGENT: E2E_AGENT,
         VITE_SUPABASE_URL: E2E_AUTH,
+        OPENROUTER_DECISIONS_URL: E2E_JUDGE,
+        OPENROUTER_API_KEY: "e2e",
       },
+    },
+    {
+      command: "node e2e/judge-standin.ts",
+      url: `${E2E_JUDGE}/health`,
     },
     {
       command: "node e2e/agent-standin.ts",

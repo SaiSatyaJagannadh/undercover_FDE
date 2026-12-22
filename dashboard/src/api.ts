@@ -150,6 +150,7 @@ export interface Run {
 }
 
 export interface Measures {
+  grade: number | null;
   decision_accuracy: number;
   accuracy: number;
   cost_of_mistakes: number;
@@ -166,11 +167,28 @@ export interface ScoredClaim extends RunClaim {
   handler_payout: number;
   right: boolean;
   mistake_cost: number;
+  grade: number | null;
+  letter: "F" | "C" | "B" | "A" | null;
+  same_grounds: number | null;
+  same_section: number | null;
 }
 
 export type Evaluation = Omit<Run, "claims" | "summary"> & {
+  version: number;
+  judge_cost: number;
   measures: Measures;
 };
+
+/** The judge's average grade, from 0 (F) to 3 (A). */
+export function grade(average: number | null): string {
+  return average === null ? "Not graded" : average.toFixed(2);
+}
+
+/** One of the judge's checks, kept as a probability and shown as yes or no. */
+export function yesNo(probability: number | null): string {
+  if (probability === null) return "Not graded";
+  return probability >= 0.5 ? "Yes" : "No";
+}
 
 export type EvaluationDetail = Evaluation & { claims: ScoredClaim[] };
 

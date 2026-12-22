@@ -149,6 +149,21 @@ Table(
     Column("dataset", Text),
     Column("decision", Text),
     Column("payout", Double),
+    # For the judge, and for the improver's view of the evaluation set.
+    Column("reason", Text),
+    Column("reference", Text),
+)
+# The judge's grade on each claim of an evaluation, with what the call cost.
+Table(
+    "judgements",
+    metadata,
+    Column("claim_id", Text, primary_key=True),
+    Column("run_id", Integer),
+    Column("grade", Double),
+    Column("letter", Text),
+    Column("same_grounds", Double),
+    Column("same_section", Double),
+    Column("cost", Double),
 )
 
 # The claim agent's configuration in versions; the current version is the newest kept.
@@ -199,6 +214,8 @@ ADDED_COLUMNS = [
     ("handlers", "email TEXT"),
     ("decisions", "approval_limit DOUBLE PRECISION"),
     ("agent_runs", "version INTEGER"),
+    ("handler_decisions", "reason TEXT"),
+    ("handler_decisions", "reference TEXT"),
 ]
 
 
@@ -373,13 +390,23 @@ def seed_evaluations(conn: Connection) -> None:
         )
         conn.execute(
             text(
-                "INSERT INTO handler_decisions (claim_id, dataset, decision, payout)"
-                " VALUES (:claim_id, :dataset, :decision, :payout)"
+                "INSERT INTO handler_decisions (claim_id, dataset, decision, payout,"
+                " reason, reference) VALUES (:claim_id, :dataset, :decision, :payout,"
+                " :reason, :reference)"
             ),
             [
                 {
                     "dataset": dataset,
-                    **{k: d[k] for k in ("claim_id", "decision", "payout")},
+                    **{
+                        k: d[k]
+                        for k in (
+                            "claim_id",
+                            "decision",
+                            "payout",
+                            "reason",
+                            "reference",
+                        )
+                    },
                 }
                 for d in labels.values()
             ],

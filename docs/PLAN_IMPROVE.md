@@ -22,7 +22,7 @@ This plan is ticked off here. Each phase ships with tests on stub models and a s
 - Seed `reason` and `reference` into `handler_decisions` from `data/evals/`.
 - `backend/judge.py`: Jev through `openrouter`'s Decisions endpoint, the lab's three questions, `server_url` read once from the environment, a 10-second timeout, no retries, claims graded in parallel inside `finish_run`. An undecided claim gets F with no call; a failed call is shown as not graded. The judge's cost is stored with the evaluation.
 - The scoreboard gains an average grade column. An evaluation's page shows each claim's grade, its letter and the yes/no checks.
-- [ ] The letter is the most likely level, an undecided claim is graded F, and an ungraded claim is left out of the average, all tested with a stub. `finish_run` stays under 20 seconds.
+- [x] The letter is the most likely level, an undecided claim is graded F, and an ungraded claim is left out of the average, all tested with a stub. `finish_run` stays under 20 seconds.
 
 ## Phase 4: Rounds in the backend
 - Tables: `rounds` (recipe version, settings snapshot, version tried, reason, before and after scores, verdict and why, approvals, cost, stage, thread id). Proposals and decisions are recorded per round.

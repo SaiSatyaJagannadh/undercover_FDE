@@ -1,7 +1,7 @@
 import pytest
 
-from backend import auth
-from signins import KEY
+from backend import auth, judge
+from signins import B_GRADE, KEY
 
 
 @pytest.fixture(autouse=True)
@@ -20,3 +20,4 @@ def database(tmp_path, monkeypatch):
     # Nothing listens on port 1, so a sign-off's call to the agent always fails.
     monkeypatch.setenv("UNDERCOVER_AGENT", "http://127.0.0.1:1")
     monkeypatch.setattr(auth, "public_key", lambda _: KEY.public_key())
+    monkeypatch.setattr(judge, "ask", lambda _: B_GRADE)

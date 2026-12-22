@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   cost,
   getJson,
+  grade,
   money,
   percent,
   seconds,
@@ -83,6 +84,7 @@ export function Scoreboard() {
                 <th className="number">N</th>
                 <th className="number">Decision accuracy</th>
                 <th className="number">Accuracy</th>
+                <th className="number">Grade, 0 to 3</th>
                 <th className="number">Cost of mistakes</th>
                 <th className="number">Straight through</th>
                 <th className="number">Model cost per claim</th>
@@ -106,13 +108,16 @@ export function Scoreboard() {
                   <td>{setName(run)}</td>
                   <td>
                     <span className="mono">{run.model}</span>
-                    <p className="facts">{run.reasoning_effort} reasoning</p>
+                    <p className="facts">
+                      Version {run.version}, {run.reasoning_effort} reasoning
+                    </p>
                   </td>
                   <td className="number">{run.n}</td>
                   <td className="number">
                     {percent(run.measures.decision_accuracy)}
                   </td>
                   <td className="number">{percent(run.measures.accuracy)}</td>
+                  <td className="number">{grade(run.measures.grade)}</td>
                   <td className="number">
                     {money(run.measures.cost_of_mistakes)}
                   </td>

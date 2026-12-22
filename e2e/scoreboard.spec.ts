@@ -55,6 +55,9 @@ test("the scoreboard shows an evaluation played out through the API", async ({
   await expect(row).toContainText("100%");
   await row.getByRole("link").click();
   await expect(page.getByText(/4 missed/)).toBeVisible();
+  // The judge's stand-in grades every decided claim a B; the rest are Fs.
+  await expect(page.getByText(/average grade is/)).toBeVisible();
+  await expect(page.getByText("B 2.00").first()).toBeVisible();
   await page.getByRole("link", { name: "CLM-1015" }).click();
   await expect(page.getByText(/Nobody signs off/)).toBeVisible();
 });

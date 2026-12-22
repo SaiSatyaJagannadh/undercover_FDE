@@ -52,10 +52,15 @@ def score_claim(claim: dict[str, Any], handler: dict[str, Any]) -> dict[str, Any
     }
 
 
-def measures(claims: list[dict[str, Any]], cost: float) -> dict[str, float]:
-    """The scoreboard's measures for an evaluation's scored claims and model cost."""
+def measures(claims: list[dict[str, Any]], cost: float) -> dict[str, float | None]:
+    """The scoreboard's measures for an evaluation's scored claims and model cost.
+
+    The grade averages the claims the judge graded; with none, there is no grade.
+    """
     count = len(claims) or 1
+    grades = [c["grade"] for c in claims if c.get("grade") is not None]
     return {
+        "grade": sum(grades) / len(grades) if grades else None,
         "decision_accuracy": sum(c["decision"] == c["handler_decision"] for c in claims)
         / count,
         "accuracy": sum(c["right"] for c in claims) / count,

@@ -13,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
-from backend import agent_service, auth, db, diff, payout, score
+from backend import agent_service, auth, db, diff, judge, payout, score
 
 DOCUMENTS = {
     "policy_wording": "the policy wording",
@@ -547,11 +547,27 @@ def get_evaluation(run_id: int, conn: Conn) -> dict[str, Any]:
             dataset=run["dataset"],
         )
     }
+    grades = {
+        row["claim_id"]: row
+        for row in rows(
+            conn,
+            "SELECT claim_id, grade, letter, same_grounds, same_section, cost"
+            " FROM judgements WHERE run_id = :id",
+            id=run_id,
+        )
+    }
     claims = []
     for claim in run["claims"]:
         original = claim["claim_id"].removesuffix(f"-E{run_id}")
         scored = score.score_claim(claim, labels[original])
-        claims.append({**scored, "original_id": original})
+        graded = grades.get(claim["claim_id"], {})
+        claims.append(
+            {
+                **scored,
+                "original_id": original,
+                **{key: graded.get(key) for key in judge.FIELDS},
+            }
+        )
     run_seconds = (
         (
             datetime.fromisoformat(run["finished_at"])
@@ -563,6 +579,7 @@ def get_evaluation(run_id: int, conn: Conn) -> dict[str, Any]:
     return {
         **run,
         "claims": claims,
+        "judge_cost": sum(row["cost"] for row in grades.values()),
         "measures": {**score.measures(claims, run["cost"]), "run_seconds": run_seconds},
     }
 
@@ -694,8 +711,10 @@ def get_run(run_id: int, conn: Conn) -> dict[str, Any]:
 
 @app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
 def finish_run(run_id: int, conn: Conn) -> dict[str, str]:
-    """Mark a dispatch or evaluation as finished."""
-    run_row(conn, run_id)
+    """Mark a dispatch or evaluation as finished, the judge grading an evaluation."""
+    run = run_row(conn, run_id)
+    if run["kind"] == "evaluation" and run["status"] == "running":
+        grade_evaluation(conn, run)
     run_sql(
         conn,
         "UPDATE agent_runs SET status = 'finished', finished_at = :at"
@@ -704,6 +723,32 @@ def finish_run(run_id: int, conn: Conn) -> dict[str, str]:
         id=run_id,
     )
     return {"status": "finished"}
+
+
+def grade_evaluation(conn: Connection, run: dict[str, Any]) -> None:
+    """The judge's grade on each of an evaluation's claims, asked in parallel."""
+    claims = rows(
+        conn,
+        "SELECT rc.claim_id, d.decision, d.reason, d.policy_section,"
+        " h.decision AS handler_decision, h.reason AS handler_reason,"
+        " h.reference AS handler_reference FROM run_claims rc"
+        " LEFT JOIN decisions d ON d.claim_id = rc.claim_id"
+        " JOIN handler_decisions h ON h.dataset = :dataset"
+        " AND rc.claim_id = h.claim_id || '-E' || CAST(rc.run_id AS TEXT)"
+        " WHERE rc.run_id = :id",
+        id=run["run_id"],
+        dataset=run["dataset"],
+    )
+    for claim, graded in zip(claims, judge.grade_all(claims), strict=True):
+        run_sql(
+            conn,
+            "INSERT INTO judgements (claim_id, run_id, grade, letter, same_grounds,"
+            " same_section, cost) VALUES (:claim_id, :run_id, :grade, :letter,"
+            " :same_grounds, :same_section, :judge_cost)",
+            claim_id=claim["claim_id"],
+            run_id=run["run_id"],
+            **graded,
+        )
 
 
 @app.post("/api/runs/stop", operation_id="stop_runs")
