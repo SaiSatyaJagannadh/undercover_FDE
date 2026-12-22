@@ -49,11 +49,3 @@ test("a handler signs off an approval over the limit", async ({
   const calls = await request.get(`${E2E_AGENT}/calls`);
   expect(await calls.json()).toContain("/claims/CLM-1002/resume");
 });
-
-test("the instructions are shown read only", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "Instructions" }).click();
-  await expect(
-    page.getByText("You are a claims handler at UnderCover"),
-  ).toBeVisible();
-});

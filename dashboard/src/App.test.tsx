@@ -217,14 +217,6 @@ it("shows the agent's steps as they arrive", async () => {
   vi.useRealTimers();
 });
 
-it("shows the claim agent's instructions", async () => {
-  stubApi({ "/api/instructions": { claim: "You are a claims handler." } });
-  window.location.hash = "#/instructions";
-  render(<App />);
-  expect(await screen.findByText("You are a claims handler.")).toBeDefined();
-  expect(screen.getByText("The claim agent's instructions")).toBeDefined();
-});
-
 it("shows the sections the agent read", async () => {
   stubApi({
     "/api/claims/CLM-1001": {

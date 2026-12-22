@@ -38,7 +38,6 @@ from pydantic import BaseModel, Field, SecretStr
 
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "openai/gpt-6-luna"
 MAX_MODEL_CALLS = 30
 SCHEMA = "undercover"
 # The free plan allows 15 connections through the session pooler, across processes.
@@ -175,20 +174,30 @@ TOOLS = [
 ]
 
 
-def model_settings() -> tuple[str, str]:
-    """The model and its reasoning effort: GPT-6 Luna at low, or MODEL_NAME at none."""
+def version_for(run_id: int | None) -> dict[str, Any]:
+    """The configuration a claim agent works to: its run's version, or the current."""
+    if run_id is None:
+        return json.loads(call("GET", "/api/versions/current"))
+    version = json.loads(call("GET", f"/api/runs/{run_id}"))["version"]
+    return json.loads(call("GET", f"/api/versions/{version}"))
+
+
+def model_settings(version: dict[str, Any]) -> tuple[str, str]:
+    """The version's model and reasoning effort, or MODEL_NAME's model at default."""
     name = os.getenv("MODEL_NAME")
-    return (name, "none") if name else (DEFAULT_MODEL, "low")
+    return (
+        (name, "default") if name else (version["model"], version["reasoning_effort"])
+    )
 
 
-def model() -> ChatOpenAI:
-    """Return the model named in MODEL_NAME, or GPT-6 Luna by default."""
-    name, effort = model_settings()
+def model(version: dict[str, Any]) -> ChatOpenAI:
+    """The chat model for a version of the configuration, on OpenRouter."""
+    name, effort = model_settings(version)
     return ChatOpenAI(
         model=name,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=None if effort == "none" else effort,
+        reasoning_effort=None if effort == "default" else effort,
         timeout=120,
         max_retries=3,
         max_completion_tokens=8192,
@@ -318,16 +327,18 @@ def after_agent(state: ClaimState) -> str:
     return "tools" if isinstance(last, AIMessage) and last.tool_calls else "check"
 
 
-def build(llm: BaseChatModel, saver: BaseCheckpointSaver) -> CompiledStateGraph:
+def build(
+    llm: BaseChatModel, saver: BaseCheckpointSaver, instructions: str
+) -> CompiledStateGraph:
     """The claim agent's graph: agent and tools, then wait for sign-off, then pay."""
     model_with_tools = llm.bind_tools(TOOLS)
-    instructions = SystemMessage(json.loads(call("GET", "/api/instructions"))["claim"])
+    system = SystemMessage(instructions)
 
     def agent(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
         """Call the model with the conversation so far, and record its steps."""
         if state["model_calls"] >= MAX_MODEL_CALLS:
             raise RuntimeError(f"it made more than {MAX_MODEL_CALLS} model calls")
-        reply = model_with_tools.invoke([instructions, *state["messages"]])
+        reply = model_with_tools.invoke([system, *state["messages"]])
         run_id = config.get("configurable", {}).get("run_id")
         record_usage(state["claim_id"], run_id, reply)
         for step in describe(reply):
@@ -472,7 +483,8 @@ def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
     settings = config(thread_id, run_id)
     started, clock = now(), time.monotonic()
     try:
-        graph = build(llm or model(), checkpointer())
+        version = version_for(run_id)
+        graph = build(llm or model(version), checkpointer(), version["instructions"])
         # One Langfuse session per thread, before and after a sign-off alike.
         with propagate_attributes(session_id=thread_id, tags=tags(run_id)):
             graph.invoke(carry_on(graph, settings, claim), settings, durability="sync")

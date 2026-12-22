@@ -1,6 +1,6 @@
 # Status
 
-The claims platform from `docs/SPEC.md`: the pilot, built to `docs/PLAN.md`; the agent's harness from `docs/HARNESS.md`, built to `docs/PLAN_HARNESS.md`; durable state from `docs/DURABLE.md`, built to `docs/PLAN_DURABLE.md`; and the swarm and scoreboard from `docs/SWARM.md`, built to `docs/PLAN_SWARM.md`. The improver from `docs/IMPROVE.md` is being built to `docs/PLAN_IMPROVE.md`: phase 1, sign-in, is done.
+The claims platform from `docs/SPEC.md`: the pilot, built to `docs/PLAN.md`; the agent's harness from `docs/HARNESS.md`, built to `docs/PLAN_HARNESS.md`; durable state from `docs/DURABLE.md`, built to `docs/PLAN_DURABLE.md`; and the swarm and scoreboard from `docs/SWARM.md`, built to `docs/PLAN_SWARM.md`. The improver from `docs/IMPROVE.md` is being built to `docs/PLAN_IMPROVE.md`: phases 1 and 2, sign-in and the configuration's versions with the Settings page, are done.
 
 ## Built
 
@@ -17,6 +17,8 @@ The claims platform from `docs/SPEC.md`: the pilot, built to `docs/PLAN.md`; the
 - `e2e/`: Playwright tests on their own backend (port 8100, database `e2e.db`, reseeded each run), dashboard (port 5174) and a stand-in for the agent's service (`e2e/agent-standin.ts`, port 8003), which records each call with its body, so they never reach Supabase or the real agent.
 
 - Sign-in: handlers sign in to the dashboard with email and password through Supabase Auth (`dashboard/src/auth.ts`, no sign-up), and the header shows who is signed in with a Sign out button. `backend/auth.py` checks each action's token against the project's public keys (`VITE_SUPABASE_URL/auth/v1/.well-known/jwks.json`, audience `authenticated`) and finds the handler by email (`GET /api/me`). Starting a dispatch or an evaluation and signing off need a signed-in handler; a sign-off records the signed-in handler and needs `can_approve_over_limit`, which only Dana Whitfield has. The tests sign tokens with a key of their own (`signins.py`), and the end-to-end tests use a stand-in for Supabase Auth (`e2e/auth-standin.ts`, port 8004).
+
+- Versions and settings: the claim agent's instructions, model and reasoning effort are kept in versions (`config_versions`); seeding makes version 1 from `backend/instructions/claim.md` with `openai/gpt-6-luna` at low, and version 1 of the improver's recipe from `backend/instructions/recipe.md`. The current version is the newest kept one. Each dispatch and evaluation records the version it used, and the agent's service builds each claim agent from its run's version (`GET /api/versions/{n}`, which holds no scores) or the current one. With `MODEL_NAME` set, that model is the only one allowed, at reasoning effort `default`. The approval limit and the improver's settings (objectives, noise, tolerance, spending limit, agents at once) are in the `settings` table, seeded from `data/company.json` and `data/settings.json`; each change records who and when, and each decision records the limit it was decided under. The models allowed are in `data/models.json`. The dashboard's Configuration page (in place of Instructions) shows the current version and every version with what it changed, and the Settings page shows the settings, the models and the latest changes, with changes for senior handlers only, after a confirmation, and the appearance (light, dark or the computer's), kept in the browser.
 
 ## Where it stands
 

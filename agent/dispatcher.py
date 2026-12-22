@@ -95,14 +95,23 @@ def work(run_id: int, n: int) -> list[str]:
     return result["results"]
 
 
-def settings(n: int) -> dict[str, Any]:
-    model, effort = main.model_settings()
-    return {"n": n, "model": model, "reasoning_effort": effort}
+def settings(n: int, version: dict[str, Any]) -> dict[str, Any]:
+    model, effort = main.model_settings(version)
+    return {
+        "n": n,
+        "version": version["version"],
+        "model": model,
+        "reasoning_effort": effort,
+    }
+
+
+def current() -> dict[str, Any]:
+    return json.loads(main.call("GET", "/api/versions/current"))
 
 
 def dispatch(n: int) -> int:
     """Dispatch every claim in progress or waiting, n at once; returns the run."""
-    run = json.loads(main.call("POST", "/api/runs/dispatches", settings(n)))
+    run = json.loads(main.call("POST", "/api/runs/dispatches", settings(n, current())))
     work(run["run_id"], n)
     main.call("POST", f"/api/runs/{run['run_id']}/finish")
     return run["run_id"]
@@ -114,7 +123,7 @@ def evaluate(n: int, dataset: str, tiny: bool) -> int:
     Nobody signs off a copy, so an approval held for sign-off counts as finished
     and its saved progress is cleared.
     """
-    body = {**settings(n), "dataset": dataset, "tiny": tiny}
+    body = {**settings(n, current()), "dataset": dataset, "tiny": tiny}
     run = json.loads(main.call("POST", "/api/runs/evaluations", body))
     work(run["run_id"], n)
     for claim in run["claims"]:

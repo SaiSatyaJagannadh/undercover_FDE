@@ -11,6 +11,7 @@ connection's search_path, so the queries need no schema name.
 import json
 import os
 from contextlib import AbstractContextManager
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from sqlalchemy import (
 from sqlalchemy.pool import NullPool
 
 DATA = Path(__file__).parent.parent / "data"
+INSTRUCTIONS = Path(__file__).parent / "instructions"
 SCHEMA = "undercover"
 # The free plan allows 15 connections through the session pooler, across processes.
 POOL_SIZE = 4
@@ -74,6 +76,8 @@ Table(
     Column("signed_off_at", Text),
     Column("paid_amount", Double),
     Column("paid_at", Text),
+    # The approval limit when the decision was recorded.
+    Column("approval_limit", Double),
 )
 Table(
     "steps",
@@ -96,6 +100,8 @@ Table(
     Column("status", Text),
     Column("started_at", Text),
     Column("finished_at", Text),
+    # The version of the claim agent's configuration the run used.
+    Column("version", Integer),
 )
 Table(
     "run_claims",
@@ -145,12 +151,54 @@ Table(
     Column("payout", Double),
 )
 
+# The claim agent's configuration in versions; the current version is the newest kept.
+Table(
+    "config_versions",
+    metadata,
+    Column("version", Integer, primary_key=True),
+    Column("instructions", Text),
+    Column("model", Text),
+    Column("reasoning_effort", Text),
+    Column("reason", Text),
+    Column("proposed_by", Text),
+    Column("approved_by", Text),
+    Column("created_at", Text),
+    # kept, rolled_back, or null while it is under test.
+    Column("verdict", Text),
+)
+# The improver's recipe in versions; the newest is the one a round follows.
+Table(
+    "recipes",
+    metadata,
+    Column("version", Integer, primary_key=True),
+    Column("recipe", Text),
+    Column("reason", Text),
+    Column("proposed_by", Text),
+    Column("approved_by", Text),
+    Column("created_at", Text),
+)
+# The platform's settings, each a JSON value, and who changed them and when.
+Table(
+    "settings", metadata, Column("name", Text, primary_key=True), Column("value", Text)
+)
+Table(
+    "settings_changes",
+    metadata,
+    Column("change_id", Integer, primary_key=True, autoincrement=True),
+    Column("name", Text),
+    Column("value", Text),
+    Column("handler_id", Text),
+    Column("at", Text),
+)
+
 # Columns added since a table was first made, so older SQLite files keep their data.
 ADDED_COLUMNS = [
     ("claims", "attempts INTEGER DEFAULT 0"),
     ("claims", "started_at TEXT"),
     ("claims", "evaluation_id INTEGER"),
     ("handlers", "email TEXT"),
+    ("decisions", "approval_limit DOUBLE PRECISION"),
+    ("agent_runs", "version INTEGER"),
 ]
 
 
@@ -212,6 +260,10 @@ def init() -> None:
         add_emails(conn)
         if conn.execute(text("SELECT COUNT(*) FROM eval_claims")).scalar() == 0:
             seed_evaluations(conn)
+        if conn.execute(text("SELECT COUNT(*) FROM config_versions")).scalar() == 0:
+            seed_versions(conn)
+        if conn.execute(text("SELECT COUNT(*) FROM settings")).scalar() == 0:
+            seed_settings(conn)
 
 
 def reset(conn: Connection) -> None:
@@ -251,6 +303,46 @@ def add_emails(conn: Connection) -> None:
             for h in load("handlers.json")
         ],
     )
+
+
+def seed_versions(conn: Connection) -> None:
+    """Version 1 of the configuration, the claim agent as it was, and of the recipe."""
+    instructions = (INSTRUCTIONS / "claim.md").read_text(encoding="utf-8")
+    recipe = (INSTRUCTIONS / "recipe.md").read_text(encoding="utf-8")
+    conn.execute(
+        text(
+            "INSERT INTO config_versions (version, instructions, model,"
+            " reasoning_effort, reason, proposed_by, approved_by, created_at, verdict)"
+            " VALUES (1, :instructions, 'openai/gpt-6-luna', 'low',"
+            " 'The claim agent as it was before the improver', 'UnderCover',"
+            " 'UnderCover', :at, 'kept')"
+        ),
+        {"instructions": instructions, "at": now()},
+    )
+    conn.execute(
+        text(
+            "INSERT INTO recipes (version, recipe, reason, proposed_by, approved_by,"
+            " created_at) VALUES (1, :recipe, 'The first recipe, from the lab',"
+            " 'UnderCover', 'UnderCover', :at)"
+        ),
+        {"recipe": recipe, "at": now()},
+    )
+
+
+def seed_settings(conn: Connection) -> None:
+    """The approval limit from company.json, and the improver's settings."""
+    values = {
+        "approval_limit": load("company.json")["payout_approval_limit"],
+        **load("settings.json"),
+    }
+    conn.execute(
+        text("INSERT INTO settings (name, value) VALUES (:name, :value)"),
+        [{"name": name, "value": json.dumps(value)} for name, value in values.items()],
+    )
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def seed_evaluations(conn: Connection) -> None:

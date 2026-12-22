@@ -90,7 +90,7 @@ def test_an_unknown_claim(api):
 
 
 def graph_state(thread_id):
-    graph = main.build(stub(), main.checkpointer())
+    graph = main.build(stub(), main.checkpointer(), "")
     return graph.get_state({"configurable": {"thread_id": thread_id}})
 
 
@@ -146,17 +146,18 @@ def test_describe():
     assert main.describe(message) == ["get_policy(policy_id=POL-2001)"]
 
 
-def test_model_name(monkeypatch):
+def test_the_model_comes_from_the_version(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.delenv("MODEL_NAME", raising=False)
-    assert main.model().model_name == "openai/gpt-6-luna"
-    assert main.model().reasoning_effort == "low"
-    assert main.model().max_tokens == 8192
-    assert main.model_settings() == ("openai/gpt-6-luna", "low")
+    version = {"model": "openai/gpt-6-luna", "reasoning_effort": "none"}
+    assert main.model(version).model_name == "openai/gpt-6-luna"
+    # none is a real level for Luna, so it is passed on.
+    assert main.model(version).reasoning_effort == "none"
+    assert main.model(version).max_tokens == 8192
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
-    assert main.model().model_name == "openrouter/free"
-    assert main.model().reasoning_effort is None
-    assert main.model_settings() == ("openrouter/free", "none")
+    assert main.model(version).model_name == "openrouter/free"
+    assert main.model(version).reasoning_effort is None
+    assert main.model_settings(version) == ("openrouter/free", "default")
 
 
 def test_the_agent_never_sees_the_evals():
@@ -233,10 +234,12 @@ def priced(reply, cost):
 
 def test_each_model_call_is_recorded_with_its_run(api):
     replies = [priced(reply, 0.002) for reply in script()]
-    main.work_claim("CLM-1001", 7, stub(*replies))
+    settings = {"n": 1, "version": 1, "model": "m", "reasoning_effort": "low"}
+    run_id = api.post("/api/runs/dispatches", json=settings).json()["run_id"]
+    main.work_claim("CLM-1001", run_id, stub(*replies))
     calls = records("model_calls")
     assert len(calls) == len(replies)
-    assert {call["run_id"] for call in calls} == {7}
+    assert {call["run_id"] for call in calls} == {run_id}
     assert sum(call["cost"] for call in calls) == pytest.approx(0.002 * len(replies))
     assert calls[0]["input_tokens"] == 1000
     assert calls[0]["output_tokens"] == 50

@@ -26,6 +26,7 @@ test("the scoreboard shows an evaluation played out through the API", async ({
       n: 5,
       model: "openai/gpt-6-luna",
       reasoning_effort: "low",
+      version: 1,
       dataset: "evaluation",
       tiny: true,
     },

@@ -6,7 +6,12 @@ from backend import agent_service, db
 from backend.main import app
 from signins import as_handler
 
-SETTINGS = {"n": 5, "model": "openai/gpt-6-luna", "reasoning_effort": "low"}
+SETTINGS = {
+    "n": 5,
+    "version": 1,
+    "model": "openai/gpt-6-luna",
+    "reasoning_effort": "low",
+}
 
 
 @pytest.fixture

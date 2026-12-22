@@ -13,7 +13,7 @@ from signins import as_handler
 def test_a_resume_pays_the_signed_off_claim(api, monkeypatch):
     main.work_claim("CLM-1001", None, stub(*script(payout=1250.0)))
     api.post("/api/claims/CLM-1001/sign-off", headers=as_handler())
-    monkeypatch.setattr(main, "model", stub)
+    monkeypatch.setattr(main, "model", lambda _: stub())
     with TestClient(service.app) as agent:
         assert agent.get("/health").json() == {"status": "ok"}
         reply = agent.post("/claims/CLM-1001/resume")
@@ -33,7 +33,7 @@ def test_a_second_start_is_refused_while_a_run_works(api):
 
 
 def test_a_dispatch_works_in_the_background_then_frees_the_service(api, monkeypatch):
-    monkeypatch.setattr(main, "model", ClaimModel)
+    monkeypatch.setattr(main, "model", lambda _: ClaimModel())
     only("CLM-1001", "CLM-1002")
     with TestClient(service.app) as agent:
         assert agent.post("/dispatches", json={"n": 2}).json() == {"status": "starting"}
@@ -45,7 +45,12 @@ def test_a_dispatch_works_in_the_background_then_frees_the_service(api, monkeypa
 
 
 def test_the_service_stops_a_run_left_running_when_it_starts(api):
-    settings = {"n": 3, "model": "openai/gpt-6-luna", "reasoning_effort": "low"}
+    settings = {
+        "n": 3,
+        "version": 1,
+        "model": "openai/gpt-6-luna",
+        "reasoning_effort": "low",
+    }
     run_id = api.post("/api/runs/dispatches", json=settings).json()["run_id"]
     with TestClient(service.app):
         for _ in range(50):
@@ -56,7 +61,7 @@ def test_the_service_stops_a_run_left_running_when_it_starts(api):
 
 
 def test_an_evaluation_starts_in_the_background(api, monkeypatch):
-    monkeypatch.setattr(main, "model", ClaimModel)
+    monkeypatch.setattr(main, "model", lambda _: ClaimModel())
     with TestClient(service.app) as agent:
         body = {"n": 5, "dataset": "held_out", "tiny": True}
         assert agent.post("/evaluations", json=body).json() == {"status": "starting"}

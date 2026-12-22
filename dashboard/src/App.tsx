@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { ClaimView } from "./ClaimView";
 import { EvaluationView } from "./EvaluationView";
-import { Instructions } from "./Instructions";
+import { Configuration } from "./Configuration";
 import { Queue } from "./Queue";
 import { Scoreboard } from "./Scoreboard";
+import { Settings } from "./Settings";
 import { SignIn } from "./SignIn";
 import { getSignedIn, type Handler } from "./api";
 import { onSignIn, signOut } from "./auth";
@@ -22,6 +23,21 @@ function useHash() {
     };
   }, []);
   return hash;
+}
+
+const PAGES = [
+  ["#/", "Queue"],
+  ["#/scoreboard", "Scoreboard"],
+  ["#/configuration", "Configuration"],
+  ["#/settings", "Settings"],
+] as const;
+
+/** The navigation link for the page a hash shows: a claim belongs to the queue. */
+function section(hash: string): string {
+  if (hash.startsWith("#/evaluations")) return "#/scoreboard";
+  return (
+    PAGES.find(([href]) => href !== "#/" && hash.startsWith(href))?.[0] ?? "#/"
+  );
 }
 
 /** Whether a handler is signed in, and who, once the backend says. */
@@ -53,10 +69,16 @@ export function App() {
         <span className="tagline">Claims</span>
         {signedIn && (
           <>
-            <nav>
-              <a href="#/">Queue</a>
-              <a href="#/scoreboard">Scoreboard</a>
-              <a href="#/instructions">Instructions</a>
+            <nav aria-label="Pages">
+              {PAGES.map(([href, name]) => (
+                <a
+                  key={href}
+                  href={href}
+                  aria-current={section(hash) === href ? "page" : undefined}
+                >
+                  {name}
+                </a>
+              ))}
             </nav>
             <div className="signed-in">
               {handler && (
@@ -79,7 +101,8 @@ export function App() {
 
 function page(hash: string, claimId: string | undefined) {
   if (claimId) return <ClaimView claimId={claimId} />;
-  if (hash === "#/instructions") return <Instructions />;
+  if (hash === "#/configuration") return <Configuration />;
+  if (hash === "#/settings") return <Settings />;
   if (hash === "#/scoreboard") return <Scoreboard />;
   const evaluationId = /^#\/evaluations\/(\d+)$/.exec(hash)?.[1];
   if (evaluationId) return <EvaluationView runId={evaluationId} />;

@@ -26,7 +26,7 @@ def quick(api, monkeypatch):
             jitter=False,
         ),
     )
-    monkeypatch.setattr(main, "model", ClaimModel)
+    monkeypatch.setattr(main, "model", lambda _: ClaimModel())
     return api
 
 
@@ -82,7 +82,7 @@ class RateLimitedOnce(ClaimModel):
 
 
 def test_a_rate_limit_carries_on_as_the_same_attempt(quick, monkeypatch):
-    monkeypatch.setattr(main, "model", RateLimitedOnce)
+    monkeypatch.setattr(main, "model", lambda _: RateLimitedOnce())
     only("CLM-1001")
     dispatcher.dispatch(3)
     worked = claim(quick, "CLM-1001")
@@ -101,7 +101,7 @@ class AlwaysRateLimited(ClaimModel):
 
 
 def test_a_claim_still_rate_limited_stays_in_progress(quick, monkeypatch):
-    monkeypatch.setattr(main, "model", AlwaysRateLimited)
+    monkeypatch.setattr(main, "model", lambda _: AlwaysRateLimited())
     only("CLM-1001", "CLM-1002")
     run_id = dispatcher.dispatch(2)
     stuck = claim(quick, "CLM-1001")
@@ -110,7 +110,7 @@ def test_a_claim_still_rate_limited_stays_in_progress(quick, monkeypatch):
     assert claim(quick, "CLM-1002")["status"] == "decided"
     assert quick.get(f"/api/runs/{run_id}").json()["status"] == "finished"
     # The next dispatch carries it on, as the same attempt.
-    monkeypatch.setattr(main, "model", ClaimModel)
+    monkeypatch.setattr(main, "model", lambda _: ClaimModel())
     dispatcher.dispatch(2)
     assert claim(quick, "CLM-1001")["status"] == "decided"
     assert claim(quick, "CLM-1001")["attempts"] == 1
@@ -129,7 +129,7 @@ class BrokenFirstTime(ClaimModel):
 
 def test_a_failed_claim_is_tried_again_in_the_same_dispatch(quick, monkeypatch):
     BrokenFirstTime.broken.clear()
-    monkeypatch.setattr(main, "model", BrokenFirstTime)
+    monkeypatch.setattr(main, "model", lambda _: BrokenFirstTime())
     only("CLM-1001")
     dispatcher.dispatch(1)
     worked = claim(quick, "CLM-1001")
@@ -139,7 +139,7 @@ def test_a_failed_claim_is_tried_again_in_the_same_dispatch(quick, monkeypatch):
 
 def test_a_claim_that_fails_twice_is_left_for_a_handler(quick, monkeypatch):
     BrokenFirstTime.broken.clear()
-    monkeypatch.setattr(main, "model", lambda: BrokenFirstTime(limit=2))
+    monkeypatch.setattr(main, "model", lambda _: BrokenFirstTime(limit=2))
     only("CLM-1001", "CLM-1002")
     dispatcher.dispatch(2)
     assert claim(quick, "CLM-1001")["status"] == "needs_handler"
@@ -171,19 +171,23 @@ def test_work_claim_skips_a_claim_already_held(api):
 
 def test_an_evaluation_leaves_the_queue_and_clears_held_progress(quick, monkeypatch):
     queue = quick.get("/api/claims").json()
-    monkeypatch.setattr(main, "model", lambda: ClaimModel(payout=1250.0))
+    monkeypatch.setattr(main, "model", lambda _: ClaimModel(payout=1250.0))
     run_id = dispatcher.evaluate(5, "evaluation", True)
     assert quick.get("/api/claims").json() == queue
     run = quick.get(f"/api/runs/{run_id}").json()
     assert run["status"] == "finished"
     assert (run["dataset"], run["tiny"], run["n"]) == ("evaluation", True, 5)
-    assert (run["model"], run["reasoning_effort"]) == ("openai/gpt-6-luna", "low")
+    assert (run["version"], run["model"], run["reasoning_effort"]) == (
+        1,
+        "openai/gpt-6-luna",
+        "low",
+    )
     assert len(run["claims"]) == 5
     for copy in run["claims"]:
         # Held for a sign-off nobody gives: it counts as finished.
         assert copy["status"] == "waiting_for_signoff"
         assert copy["payout"] == 1250.0
-        state = main.build(ClaimModel(), main.checkpointer()).get_state(
+        state = main.build(ClaimModel(), main.checkpointer(), "").get_state(
             {"configurable": {"thread_id": f"{copy['claim_id']}-1"}}
         )
         assert not state.values

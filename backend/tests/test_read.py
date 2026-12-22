@@ -79,10 +79,17 @@ def test_unknown_section(client, path):
     assert client.get(path).status_code == 404
 
 
-def test_instructions_and_handlers(client):
-    instructions = client.get("/api/instructions").json()
-    assert "record_decision" in instructions["claim"]
-    assert list(instructions) == ["claim"]
+def test_the_claim_agents_version_holds_no_scores(client):
+    version = client.get("/api/versions/current").json()
+    assert "record_decision" in version["instructions"]
+    assert set(version) == {"version", "instructions", "model", "reasoning_effort"}
+    assert (version["version"], version["model"], version["reasoning_effort"]) == (
+        1,
+        "openai/gpt-6-luna",
+        "low",
+    )
+    assert client.get("/api/versions/1").json() == version
+    assert client.get("/api/versions/9").status_code == 404
     assert len(client.get("/api/handlers").json()) == 3
 
 
@@ -100,7 +107,8 @@ def test_no_route_serves_the_evals(client):
             "/api/claims/CLM-1001",
             "/api/documents",
             "/api/documents/claims_manual/sections/9",
-            "/api/instructions",
+            "/api/versions/current",
+            "/api/configuration",
         ]
     )
     assert not any(reason in served for reason in handler_reasons)

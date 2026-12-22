@@ -15,12 +15,25 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --page: #04232e;
     --panel: #000000;
     --ink: var(--sea-mist);
     --link: #5ff0c5;
+    color-scheme: dark;
   }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --page: #04232e;
+  --panel: #000000;
+  --ink: var(--sea-mist);
+  --link: #5ff0c5;
+  color-scheme: dark;
 }
 
 body {
@@ -467,4 +480,201 @@ tr.miss td {
 .sign-in input {
   font: inherit;
   padding: 0.5rem 0.65rem;
+}
+
+nav a[aria-current="page"] {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.4rem;
+  text-decoration-thickness: 2px;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+  margin: 0.5rem 0 1.25rem;
+}
+
+.page-header h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.6rem;
+}
+
+.purpose {
+  margin: 0;
+  max-width: 48rem;
+  opacity: 0.8;
+}
+
+button.primary {
+  background: var(--sea-green);
+  color: var(--midnight);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dialog-actions,
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.form-actions {
+  justify-content: flex-start;
+  margin: 0 0 1rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.status-kept {
+  background: var(--sea-green);
+}
+
+.status-rolled_back {
+  background: var(--raspberry);
+  color: #ffffff;
+}
+
+.status-testing {
+  background: var(--marigold);
+}
+
+.facts-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1.5rem;
+  margin: 0 0 1rem;
+}
+
+.facts-grid dt {
+  font-weight: 600;
+}
+
+.facts-grid dd {
+  margin: 0;
+}
+
+.diff {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.85rem;
+  border-radius: 8px;
+  overflow: auto;
+  background: color-mix(in srgb, var(--page) 60%, transparent);
+  padding: 0.5rem 0;
+}
+
+.diff-line {
+  display: grid;
+  grid-template-columns: 2rem 1fr;
+  white-space: pre-wrap;
+  padding: 0 0.75rem 0 0;
+}
+
+.diff-mark {
+  text-align: center;
+  user-select: none;
+}
+
+.diff-line.added {
+  background: color-mix(in srgb, var(--sea-green) 22%, transparent);
+}
+
+.diff-line.removed {
+  background: color-mix(in srgb, var(--raspberry) 18%, transparent);
+}
+
+.diff-line.skipped {
+  display: block;
+  padding: 0.25rem 2rem;
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  opacity: 0.7;
+}
+
+.added-text {
+  font-family: "JetBrains Mono", monospace;
+  background: color-mix(in srgb, var(--sea-green) 22%, transparent);
+  padding: 0 0.25rem;
+  border-radius: 4px;
+}
+
+.removed-text {
+  font-family: "JetBrains Mono", monospace;
+  background: color-mix(in srgb, var(--raspberry) 18%, transparent);
+  text-decoration: line-through;
+  padding: 0 0.25rem;
+  border-radius: 4px;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 0 1rem;
+}
+
+fieldset.panel {
+  border: none;
+  min-width: 0;
+}
+
+fieldset.panel legend {
+  float: left;
+  font-weight: 700;
+  font-size: 1.1rem;
+  margin-bottom: 0.25rem;
+}
+
+fieldset.panel legend + p {
+  clear: both;
+}
+
+.setting {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.35rem 0;
+}
+
+.with-unit {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.with-unit input {
+  width: 7rem;
+  font: inherit;
+  font-family: "JetBrains Mono", monospace;
+  padding: 0.35rem 0.5rem;
+}
+
+.unit {
+  width: 9rem;
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
+.segmented {
+  display: flex;
+  gap: 1.25rem;
+}
+
+.segmented label {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
 }

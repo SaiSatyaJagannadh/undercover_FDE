@@ -191,9 +191,18 @@ export function cost(amount: number): string {
 }
 
 /** Post a handler's action to the backend, signed in; a refusal comes back as its detail. */
-export async function post(url: string, body: unknown): Promise<string | null> {
+export function post(url: string, body: unknown): Promise<string | null> {
+  return send("POST", url, body);
+}
+
+/** Send a handler's action to the backend, signed in; a refusal comes back as its detail. */
+export async function send(
+  method: "POST" | "PUT",
+  url: string,
+  body: unknown,
+): Promise<string | null> {
   const response = await fetch(url, {
-    method: "POST",
+    method,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${await accessToken()}`,
@@ -235,4 +244,65 @@ export function setName(
 ) {
   const name = SETS[run.dataset ?? ""] ?? "";
   return run.tiny ? `${name}, tiny` : name;
+}
+
+export interface Change {
+  kind: "added" | "removed" | "same";
+  text: string;
+}
+
+export interface Version {
+  version: number;
+  instructions: string;
+  model: string;
+  reasoning_effort: string;
+  reason: string;
+  proposed_by: string;
+  approved_by: string;
+  created_at: string;
+  verdict: "kept" | "rolled_back" | null;
+  changes: Change[];
+  model_before?: string;
+  reasoning_effort_before?: string;
+}
+
+export interface Configuration {
+  current: number;
+  versions: Version[];
+}
+
+export interface ModelAllowed {
+  model: string;
+  reasoning_efforts: string[];
+  input_price: number;
+  output_price: number;
+}
+
+export interface Margins {
+  accuracy: number;
+  grade: number;
+  cost_per_claim: number;
+  seconds_per_claim: number;
+}
+
+export interface PlatformSettings {
+  approval_limit: number;
+  objectives: { accuracy: number; grade: number };
+  noise: Margins;
+  tolerance: Margins;
+  round_spending_limit: number;
+  agents_at_once: number;
+}
+
+export interface SettingsChange {
+  name: keyof PlatformSettings;
+  value: unknown;
+  at: string;
+  handler: string;
+}
+
+export interface SettingsPage {
+  settings: PlatformSettings;
+  models_allowed: ModelAllowed[];
+  changes: SettingsChange[];
 }

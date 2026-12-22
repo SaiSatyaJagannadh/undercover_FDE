@@ -16,7 +16,7 @@ This plan is ticked off here. Each phase ships with tests on stub models and a s
 - The service builds the claim agent from the run's version. Without a model it records `default`, never `none`. `MODEL_NAME` makes that model the only one allowed, at price 0.
 - The approval limit moves from `company.json` into settings, so a new limit applies to the next decision.
 - Pages: Configuration (replaces Instructions: current version, all versions with held-out scores, a `difflib` diff) and Settings (read by all, edited by senior handlers, each change confirmed in a dialog). The light, dark or system appearance is kept in localStorage via a `data-theme` attribute.
-- [ ] A dispatch and an evaluation record their version. A settings change is refused for Marcus and logged for Dana. The new limit applies to the next decision. The fetch the claim agent uses for its version holds no scores.
+- [x] A dispatch and an evaluation record their version. A settings change is refused for Marcus and logged for Dana. The new limit applies to the next decision. The fetch the claim agent uses for its version holds no scores.
 
 ## Phase 3: The judge
 - Seed `reason` and `reference` into `handler_decisions` from `data/evals/`.

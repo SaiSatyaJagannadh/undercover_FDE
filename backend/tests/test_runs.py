@@ -53,7 +53,12 @@ def test_a_decided_claim_cannot_fail(client):
     assert claim["decision"]["decision"] == "decline"
 
 
-SETTINGS = {"n": 3, "model": "openai/gpt-6-luna", "reasoning_effort": "low"}
+SETTINGS = {
+    "n": 3,
+    "version": 1,
+    "model": "openai/gpt-6-luna",
+    "reasoning_effort": "low",
+}
 
 
 def test_a_dispatch_lists_claims_in_progress_and_waiting_oldest_first(client):

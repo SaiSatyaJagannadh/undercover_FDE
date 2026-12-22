@@ -55,8 +55,9 @@ export function Approvals({ claims }: Readonly<{ claims: ClaimSummary[] }>) {
             <p>
               The agent approved a payout of{" "}
               <span className="mono">{money(open.payout ?? 0)}</span>. Payouts
-              over $1,000.00 need a handler to check the decision and the
-              calculation before the money is released.
+              over the approval limit, set on the Settings page, need a handler
+              to check the decision and the calculation before the money is
+              released.
             </p>
             <h3>The agent's reason</h3>
             <p>{open.reason}</p>

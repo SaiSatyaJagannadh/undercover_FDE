@@ -21,6 +21,7 @@ test("the queue page shows the latest dispatch and its summary", async ({
     n: 3,
     model: "openai/gpt-6-luna",
     reasoning_effort: "low",
+    version: 1,
   };
   const created = await request.post(`${E2E_BACKEND}/api/runs/dispatches`, {
     data: settings,

@@ -1,11 +1,11 @@
 """The UnderCover backend."""
 
 import json
+import os
 import re
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
@@ -13,14 +13,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
-from backend import agent_service, auth, db, payout, score
+from backend import agent_service, auth, db, diff, payout, score
 
-INSTRUCTIONS = Path(__file__).parent / "instructions"
 DOCUMENTS = {
     "policy_wording": "the policy wording",
     "claims_manual": "the claims manual",
 }
-APPROVAL_LIMIT = payout.APPROVAL_LIMIT
 MAX_ATTEMPTS = 2
 
 
@@ -49,8 +47,9 @@ class DispatchStart(BaseModel):
 
 class RunSettings(BaseModel):
     n: int = Field(ge=1, le=25, description="How many claim agents work at once")
+    version: int = Field(description="The configuration version the run uses")
     model: str
-    reasoning_effort: str = Field(description="low, or none for MODEL_NAME's model")
+    reasoning_effort: str = Field(description="low, or default for MODEL_NAME's")
 
 
 class EvaluationStart(DispatchStart):
@@ -74,6 +73,27 @@ class Work(BaseModel):
     run_id: int | None = Field(description="The dispatch or evaluation, or null")
     started_at: str
     seconds: float = Field(ge=0)
+
+
+class Objectives(BaseModel):
+    accuracy: float = Field(ge=0, le=1, description="Floor on held-out accuracy")
+    grade: float = Field(ge=0, le=3, description="Floor on the judge's grade, 0 to 3")
+
+
+class Margins(BaseModel):
+    accuracy: float = Field(ge=0, le=1, description="A difference in accuracy")
+    grade: float = Field(ge=0, le=3, description="A difference in the grade")
+    cost_per_claim: float = Field(ge=0, description="A fraction of the old cost")
+    seconds_per_claim: float = Field(ge=0, description="A fraction of the old time")
+
+
+class Settings(BaseModel):
+    approval_limit: float = Field(gt=0, description="US dollars")
+    objectives: Objectives
+    noise: Margins
+    tolerance: Margins
+    round_spending_limit: float = Field(gt=0, description="US dollars a round")
+    agents_at_once: int = Field(ge=1, le=25, description="In the improver's runs")
 
 
 def now() -> str:
@@ -242,7 +262,7 @@ def calculate_payout(
 ) -> dict[str, Any]:
     """Work out the payout on an approved claim with UnderCover's payout rules."""
     policy = record(conn, "policies", "policy_id", policy_id)
-    return payout.work_out_payout(policy, request)
+    return payout.work_out_payout(policy, request, settings_of(conn)["approval_limit"])
 
 
 @app.get("/api/customers/{customer_id}/claim-history", operation_id="get_claim_history")
@@ -288,10 +308,116 @@ def get_document_section(document: str, number: str) -> dict[str, str]:
     return {"text": found}
 
 
-@app.get("/api/instructions", operation_id="get_instructions")
-def get_instructions() -> dict[str, str]:
-    """Get the claim agent's instructions."""
-    return {"claim": (INSTRUCTIONS / "claim.md").read_text(encoding="utf-8")}
+def settings_of(conn: Connection) -> dict[str, Any]:
+    """The platform's settings, as they stand."""
+    found = rows(conn, "SELECT name, value FROM settings")
+    return {row["name"]: json.loads(row["value"]) for row in found}
+
+
+def models_allowed() -> list[dict[str, Any]]:
+    """The models the claim agent may use; with MODEL_NAME set, only that one, free."""
+    name = os.getenv("MODEL_NAME")
+    if name:
+        return [
+            {
+                "model": name,
+                "reasoning_efforts": ["default"],
+                "input_price": 0.0,
+                "output_price": 0.0,
+            }
+        ]
+    return db.load("models.json")
+
+
+@app.get("/api/settings", operation_id="get_settings")
+def get_settings(conn: Conn) -> dict[str, Any]:
+    """Get the platform's settings, the models allowed and the latest changes."""
+    changes = rows(
+        conn,
+        "SELECT c.name, c.value, c.at, h.record FROM settings_changes c"
+        " JOIN handlers h ON h.handler_id = c.handler_id"
+        " ORDER BY c.change_id DESC LIMIT 20",
+    )
+    return {
+        "settings": settings_of(conn),
+        "models_allowed": models_allowed(),
+        "changes": [
+            {
+                "name": change["name"],
+                "value": json.loads(change["value"]),
+                "at": change["at"],
+                "handler": json.loads(change["record"])["name"],
+            }
+            for change in changes
+        ],
+    }
+
+
+@app.put("/api/settings", operation_id="update_settings")
+def update_settings(settings: Settings, handler: Handler, conn: Conn) -> dict[str, Any]:
+    """Change the platform's settings, recording who changed each one and when."""
+    senior(handler, "change the settings")
+    old = settings_of(conn)
+    for name, value in settings.model_dump().items():
+        if old.get(name) == value:
+            continue
+        run_sql(
+            conn,
+            "UPDATE settings SET value = :value WHERE name = :name",
+            name=name,
+            value=json.dumps(value),
+        )
+        run_sql(
+            conn,
+            "INSERT INTO settings_changes (name, value, handler_id, at)"
+            " VALUES (:name, :value, :handler, :at)",
+            name=name,
+            value=json.dumps(value),
+            handler=handler["handler_id"],
+            at=now(),
+        )
+    return get_settings(conn)
+
+
+def current_version(conn: Connection) -> int:
+    """The newest version that was kept."""
+    return conn.execute(
+        text("SELECT MAX(version) FROM config_versions WHERE verdict = 'kept'")
+    ).scalar_one()
+
+
+@app.get("/api/versions/current", operation_id="get_current_version")
+def get_current_version(conn: Conn) -> dict[str, Any]:
+    """Get the claim agent's current configuration: instructions, model and effort."""
+    return get_version(current_version(conn), conn)
+
+
+@app.get("/api/versions/{version}", operation_id="get_version")
+def get_version(version: int, conn: Conn) -> dict[str, Any]:
+    """Get one version of the claim agent's configuration, with no scores."""
+    found = one(
+        conn,
+        "SELECT version, instructions, model, reasoning_effort FROM config_versions"
+        " WHERE version = :version",
+        version=version,
+    )
+    if found is None:
+        raise HTTPException(404, f"There is no version {version}")
+    return found
+
+
+@app.get("/api/configuration", operation_id="get_configuration")
+def get_configuration(conn: Conn) -> dict[str, Any]:
+    """Get every version of the configuration, newest first, with what each changed."""
+    versions = rows(conn, "SELECT * FROM config_versions ORDER BY version")
+    before = ""
+    for version in versions:
+        version["changes"] = diff.changes(before, version["instructions"])
+        before = version["instructions"]
+    for version, previous in zip(versions[1:], versions, strict=False):
+        version["model_before"] = previous["model"]
+        version["reasoning_effort_before"] = previous["reasoning_effort"]
+    return {"current": current_version(conn), "versions": versions[::-1]}
 
 
 @app.get("/api/handlers", operation_id="list_handlers")
@@ -354,9 +480,9 @@ def new_run(conn: Connection, run: dict[str, Any]) -> int:
     """Record a run: its kind, set and settings."""
     return conn.execute(
         text(
-            "INSERT INTO agent_runs (kind, n, dataset, tiny, model, reasoning_effort,"
-            " status, started_at) VALUES (:kind, :n, :dataset, :tiny, :model,"
-            " :reasoning_effort, 'running', :at) RETURNING run_id"
+            "INSERT INTO agent_runs (kind, n, dataset, tiny, version, model,"
+            " reasoning_effort, status, started_at) VALUES (:kind, :n, :dataset, :tiny,"
+            " :version, :model, :reasoning_effort, 'running', :at) RETURNING run_id"
         ),
         {"at": now(), **run},
     ).scalar_one()
@@ -647,10 +773,13 @@ def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, 
         raise HTTPException(409, f"{claim_id} is not in progress")
     if decision.decision != "approve" and decision.payout != 0:
         raise HTTPException(422, "The payout must be 0 for a decline or referral")
+    limit = settings_of(conn)["approval_limit"]
     run_sql(
         conn,
         "INSERT INTO decisions (claim_id, decision, payout, reason, policy_section,"
-        " decided_at) VALUES (:id, :decision, :payout, :reason, :section, :at)",
+        " decided_at, approval_limit) VALUES (:id, :decision, :payout, :reason,"
+        " :section, :at, :limit)",
+        limit=limit,
         id=claim_id,
         decision=decision.decision,
         payout=round(decision.payout, 2),
@@ -658,7 +787,7 @@ def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, 
         section=decision.policy_section,
         at=now(),
     )
-    over_limit = decision.decision == "approve" and decision.payout > APPROVAL_LIMIT
+    over_limit = decision.decision == "approve" and decision.payout > limit
     set_status(conn, claim_id, "waiting_for_signoff" if over_limit else "decided")
     return get_claim(claim_id, conn)
 
@@ -675,9 +804,10 @@ def pay_claim(claim_id: str, payment: Payment, conn: Conn) -> dict[str, Any]:
         if amount == decision["paid_amount"]:
             return get_claim(claim_id, conn)
         raise HTTPException(409, f"{claim_id} is already paid")
-    if decision["payout"] > APPROVAL_LIMIT and decision["signed_off_by"] is None:
+    limit = decision["approval_limit"] or settings_of(conn)["approval_limit"]
+    if decision["payout"] > limit and decision["signed_off_by"] is None:
         raise HTTPException(
-            403, "A payout over $1,000.00 waits for a handler's sign-off"
+            403, f"A payout over ${limit:,.2f} waits for a handler's sign-off"
         )
     if amount != decision["payout"]:
         raise HTTPException(409, f"The approved payout is ${decision['payout']:,.2f}")
