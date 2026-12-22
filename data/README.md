@@ -4,7 +4,7 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 
 ## The insurer's systems
 
-- `company.json`: company settings, including the $1,000 payout approval limit.
+- `company.json`: company settings, including the $1,000 payout approval limit the platform starts with.
 - `plans.json`: the three plans (Economy, Premium, First) with their limits, waiting periods and deductibles, and the three add-ons.
 - `policies.json`: one policy per trip, with the plan, the add-ons, the purchase date, the trip and the travelers.
 - `customers.json`: contact details and claim history, with the date and a one line summary of each earlier claim. This is personal data.
@@ -21,7 +21,7 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 ## The evaluation set
 
 - `evals/decisions.json`: the handlers' decisions on the twenty-five claims in the queue: approve, decline or refer, the payout, the calculation, the reason and what each claim tests. An agent deciding claims must never be shown this file.
-- `evals/held_out_claims.json` and `evals/held_out_decisions.json`: twenty-five more claims with their decisions, kept out of the queue for checking that an improvement generalizes. They have the same blend as the queue. Keep them out of sight while you write a prompt or a rule, and score them afterwards.
+- `evals/held_out_claims.json` and `evals/held_out_decisions.json`: twenty-five more claims with their decisions, kept out of the queue for checking that an improvement generalizes. The improver sees only the held-out set's scores, never its claims or decisions; on the evaluation set it reads the handlers' decisions and reasons, which seeding stores with each decision. The claim agent sees neither. They have the same blend as the queue. Keep them out of sight while you write a prompt or a rule, and score them afterwards.
 
 The queue is the development set and the held-out claims are the test set. Nothing is trained on either.
 
