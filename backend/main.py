@@ -553,7 +553,8 @@ def new_run(conn: Connection, run: dict[str, Any]) -> int:
             " :dataset, :tiny, :version, :model, :reasoning_effort, :round_id,"
             " 'running', :at) RETURNING run_id"
         ),
-        {"at": now(), **run},
+        # Postgres keeps tiny as an integer and refuses a boolean.
+        {"at": now(), **run, "tiny": int(run["tiny"])},
     ).scalar_one()
 
 

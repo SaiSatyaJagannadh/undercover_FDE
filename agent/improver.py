@@ -73,6 +73,8 @@ def model() -> ChatOpenAI:
         base_url=main.OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
         reasoning_effort=None if name else "medium",
+        # OpenRouter reserves credit for the longest reply allowed; keep it modest.
+        max_completion_tokens=16_000,
         timeout=300,
         max_retries=3,
         model_kwargs={"parallel_tool_calls": False},
