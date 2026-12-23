@@ -167,7 +167,7 @@ def test_a_dispatch_carries_on_and_skips_a_claim_being_resumed(quick):
 
 def test_a_stopped_dispatch_starts_no_new_claim(quick):
     only("CLM-1001", "CLM-1002")
-    settings = dispatcher.settings(2, dispatcher.current())
+    settings = {**dispatcher.settings(2, dispatcher.current()), "claims": 25}
     run = quick.post("/api/runs/dispatches", json=settings).json()
     stopped = quick.post("/api/dispatches/stop", headers=as_handler())
     assert stopped.json() == {"stopped": 1}

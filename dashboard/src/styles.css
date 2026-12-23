@@ -934,3 +934,8 @@ fieldset.panel legend + p {
   cursor: pointer;
   margin: 0.5rem 0;
 }
+
+tr.current td {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--sea-green) 10%, transparent);
+}

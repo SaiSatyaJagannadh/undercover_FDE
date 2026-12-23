@@ -29,17 +29,19 @@ def test_a_second_start_is_refused_while_a_run_works(api):
     with TestClient(service.app) as agent:
         with service.running:
             service.working_on["what"] = "A dispatch"
-            refused = agent.post("/dispatches", json={"n": 3})
+            refused = agent.post("/dispatches", json={"n": 3, "claims": 3})
         assert refused.status_code == 409
         assert refused.json()["detail"] == "A dispatch is running. Try again after it."
-        assert agent.post("/dispatches", json={"n": 26}).status_code == 422
+        assert agent.post("/dispatches", json={"n": 26, "claims": 3}).status_code == 422
 
 
 def test_a_dispatch_works_in_the_background_then_frees_the_service(api, monkeypatch):
     monkeypatch.setattr(main, "model", lambda _: ClaimModel())
     only("CLM-1001", "CLM-1002")
     with TestClient(service.app) as agent:
-        assert agent.post("/dispatches", json={"n": 2}).json() == {"status": "starting"}
+        assert agent.post("/dispatches", json={"n": 2, "claims": 3}).json() == {
+            "status": "starting"
+        }
     latest = api.get("/api/dispatches/latest").json()
     assert latest["status"] == "finished"
     assert latest["n"] == 2
@@ -53,6 +55,7 @@ def test_the_service_stops_a_run_left_running_when_it_starts(api):
         "version": 1,
         "model": "openai/gpt-6-luna",
         "reasoning_effort": "low",
+        "claims": 25,
     }
     run_id = api.post("/api/runs/dispatches", json=settings).json()["run_id"]
     with TestClient(service.app):

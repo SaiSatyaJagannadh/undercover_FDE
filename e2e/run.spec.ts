@@ -1,16 +1,17 @@
 import { expect, test } from "./fixtures";
 import { E2E_AGENT, E2E_BACKEND } from "../playwright.config";
 
-test("starting a dispatch reaches the agent's service with N", async ({
+test("starting a dispatch reaches the agent's service with N and its claims", async ({
   page,
   request,
 }) => {
   await page.goto("/");
   await page.getByLabel("Claim agents at once").fill("7");
+  await page.getByLabel("Claims to work").fill("6");
   await page.getByRole("button", { name: "Start a dispatch" }).click();
   await expect(page.getByText("Started.")).toBeVisible();
   const calls = await request.get(`${E2E_AGENT}/calls`);
-  expect(await calls.json()).toContain('/dispatches {"n":7}');
+  expect(await calls.json()).toContain('/dispatches {"n":7,"claims":6}');
 });
 
 test("the queue page shows the latest dispatch and its summary", async ({
@@ -22,6 +23,7 @@ test("the queue page shows the latest dispatch and its summary", async ({
     model: "openai/gpt-6-luna",
     reasoning_effort: "low",
     version: 1,
+    claims: 25,
   };
   const created = await request.post(`${E2E_BACKEND}/api/runs/dispatches`, {
     data: settings,

@@ -136,9 +136,10 @@ function page(open: boolean): Rounds {
     rounds: open ? [waiting, finished] : [finished],
     open: open ? 2 : null,
     chart: [
-      { version: 1, accuracy: 0.64, grade: 1.8, verdict: "kept" },
-      { version: 2, accuracy: 0.76, grade: 2.1, verdict: "kept" },
+      { version: 1, model: "m", accuracy: 0.64, grade: 1.8, verdict: "kept" },
+      { version: 2, model: "m", accuracy: 0.76, grade: 2.1, verdict: "kept" },
     ],
+    current: 2,
   };
 }
 
@@ -164,6 +165,8 @@ it("shows the rounds, the chart and the recipe, and starts a round", async () =>
   expect(table.getByText("1.80 to 2.10")).toBeDefined();
   expect(table.getByText("$0.2110 of $0.50")).toBeDefined();
   expect(table.getByText("92%")).toBeDefined();
+  expect(screen.getByText("2 (current)")).toBeDefined();
+  expect(screen.getByText(/The next round builds on it/)).toBeDefined();
   expect(
     table.getByRole("link", { name: "Version 2" }).getAttribute("href"),
   ).toBe("#/configuration/2");

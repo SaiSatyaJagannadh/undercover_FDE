@@ -104,6 +104,7 @@ def test_a_rejection_needs_a_reason_and_a_proposal(client, monkeypatch):
     assert sent.json() == {"status": f"/rounds/{round_id}/decision"}
     page = client.get("/api/rounds").json()
     assert page["open"] == round_id
+    assert page["current"] == 1
     waiting = page["rounds"][0]
     assert waiting["stage"] == "waiting_for_change"
     assert waiting["proposal"]["model_before"] == "openai/gpt-6-luna"
@@ -208,9 +209,11 @@ def test_a_rounds_evaluations_show_their_measures_once_finished(client):
     page = client.get("/api/rounds").json()
     measures = client.get(f"/api/evaluations/{run_id}").json()["measures"]
     assert page["rounds"][0]["evaluations"][0]["measures"] == measures
+    assert page["current"] == 1
     assert page["chart"] == [
         {
             "version": 1,
+            "model": "openai/gpt-6-luna",
             "accuracy": measures["accuracy"],
             "grade": measures["grade"],
             "verdict": "kept",

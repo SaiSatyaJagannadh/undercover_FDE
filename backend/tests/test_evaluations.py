@@ -89,7 +89,9 @@ def test_nobody_can_sign_off_a_copy(client):
 def test_a_dispatch_never_carries_on_a_copy(client):
     run = evaluation(client, tiny=True)
     client.post(f"/api/claims/{run['claims'][0]['claim_id']}/start")
-    dispatch = client.post("/api/runs/dispatches", json=SETTINGS).json()
+    dispatch = client.post(
+        "/api/runs/dispatches", json={**SETTINGS, "claims": 25}
+    ).json()
     assert all("-E" not in claim["claim_id"] for claim in dispatch["claims"])
     assert len(dispatch["claims"]) == 25
 
@@ -186,5 +188,7 @@ def test_the_scoreboard_lists_the_newest_first(client):
     listed = client.get("/api/evaluations").json()
     assert [e["run_id"] for e in listed] == [second, first]
     assert listed[0]["measures"]["run_seconds"] is None
-    dispatch = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    dispatch = client.post(
+        "/api/runs/dispatches", json={**SETTINGS, "claims": 25}
+    ).json()["run_id"]
     assert client.get(f"/api/evaluations/{dispatch}").status_code == 404

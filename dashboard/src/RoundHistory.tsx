@@ -9,6 +9,7 @@ import {
   spentOf,
   when,
   STAGES,
+  type ChartPoint,
   type HeldOutScores,
   type Recipe,
   type Round,
@@ -68,6 +69,55 @@ export function Evaluations({ runs }: Readonly<{ runs: RoundEvaluation[] }>) {
           ))}
         </tbody>
       </table>
+    </>
+  );
+}
+
+/** Each version with held-out scores: the current one is the best kept so far,
+ * since a version is kept only when it beats the one before it. */
+export function Versions({
+  points,
+  current,
+}: Readonly<{ points: ChartPoint[]; current: number }>) {
+  return (
+    <>
+      <p className="facts">
+        Version {current} is current: the best kept so far, since a version is
+        kept only when it beats the current one on the held-out claims. The next
+        round builds on it.
+      </p>
+      {points.length > 0 && (
+        <table>
+          <thead>
+            <tr>
+              <th className="number">Version</th>
+              <th>Model</th>
+              <th className="number">Held-out accuracy</th>
+              <th className="number">Grade</th>
+              <th>Verdict</th>
+            </tr>
+          </thead>
+          <tbody>
+            {points.map((point) => (
+              <tr
+                key={point.version}
+                className={point.version === current ? "current" : undefined}
+              >
+                <td className="number">
+                  {point.version}
+                  {point.version === current && " (current)"}
+                </td>
+                <td className="mono">{point.model}</td>
+                <td className="number">{percent(point.accuracy)}</td>
+                <td className="number">{grade(point.grade)}</td>
+                <td>
+                  <Verdict verdict={point.verdict} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </>
   );
 }

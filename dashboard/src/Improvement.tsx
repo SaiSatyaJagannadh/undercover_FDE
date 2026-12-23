@@ -22,6 +22,7 @@ import {
   RecipeLink,
   Recipes,
   VersionLink,
+  Versions,
 } from "./RoundHistory";
 import { VersionCharts } from "./VersionCharts";
 
@@ -291,8 +292,9 @@ export function Improvement({
         />
       )}
       <section className="panel">
-        <h3>Versions tried</h3>
+        <h3>Versions: which is best</h3>
         <VersionCharts points={page.chart} />
+        <Versions points={page.chart} current={page.current} />
       </section>
       <section className="panel">
         <h3>Rounds</h3>
