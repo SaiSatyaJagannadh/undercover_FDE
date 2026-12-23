@@ -108,3 +108,17 @@ it("says why a dispatch did not start", async () => {
     await screen.findByText("The agent's service isn't running"),
   ).toBeDefined();
 });
+
+it("resets worked claims back to the queue", async () => {
+  const fetchMock = stubApi({
+    "/api/claims": [{ ...summary, status: "decided" }],
+    "/api/claims/reset": { reset: 1 },
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Reset all" }));
+  expect(await screen.findByText("Put 1 back as new claims.")).toBeDefined();
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/claims/reset",
+    expect.objectContaining({ body: JSON.stringify({ n: 1 }) }),
+  );
+});

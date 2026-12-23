@@ -154,3 +154,15 @@ def test_queue_shows_the_decision(client):
         "approve",
         420.0,
     )
+
+
+def test_reset_claims(client):
+    decide(client)
+    client.post("/api/claims/CLM-1002/start")
+    reset = client.post("/api/claims/reset", json={"n": 1})
+    assert reset.json() == {"reset": 1}
+    assert claim(client)["status"] == "waiting"
+    assert claim(client)["steps"] == []
+    assert client.get("/api/claims/CLM-1002").json()["status"] == "in_progress"
+    assert client.post("/api/claims/reset", json={"n": 25}).json() == {"reset": 1}
+    assert client.post("/api/claims/reset", json={"n": 0}).status_code == 422

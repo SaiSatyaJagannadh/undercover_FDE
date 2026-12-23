@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, inspect, text
 
 from backend import agent_service, auth, db, diff, improve, judge, payout, score
 
@@ -577,6 +577,45 @@ def add_run_claims(conn: Connection, run_id: int, claims: list[str]) -> None:
 def start_dispatch(start: DispatchStart, _: Handler) -> dict[str, Any]:
     """Ask the agent's service to dispatch the queue with N claim agents at once."""
     return agent_service.start("/dispatches", start.model_dump())
+
+
+class ClaimsReset(BaseModel):
+    n: int = Field(ge=1, description="How many worked claims to put back, queue order")
+
+
+@app.post("/api/claims/reset", operation_id="reset_claims")
+def reset_claims(reset: ClaimsReset, conn: Conn, _: Handler) -> dict[str, int]:
+    """Put the first N worked claims back in the queue as new, waiting claims."""
+    if one(conn, "SELECT run_id FROM agent_runs WHERE status = 'running'"):
+        raise HTTPException(409, "A run is going. Reset the claims after it.")
+    ids = [
+        row["claim_id"]
+        for row in rows(
+            conn,
+            "SELECT claim_id FROM claims WHERE evaluation_id IS NULL"
+            " AND status != 'waiting' ORDER BY position LIMIT :n",
+            n=reset.n,
+        )
+    ]
+    existing = inspect(conn).get_table_names()
+    for claim_id in ids:
+        for table in ["decisions", "steps", "work_spans"]:
+            run_sql(conn, f"DELETE FROM {table} WHERE claim_id = :id", id=claim_id)  # noqa: S608
+        # A fresh thread: the agent's thread is the claim id and its attempts.
+        for table in db.CHECKPOINT_TABLES:
+            if table in existing:
+                run_sql(
+                    conn,
+                    f"DELETE FROM {table} WHERE thread_id LIKE :t",  # noqa: S608
+                    t=f"{claim_id}-%",
+                )
+        run_sql(
+            conn,
+            "UPDATE claims SET status = 'waiting', attempts = 0, started_at = NULL"
+            " WHERE claim_id = :id",
+            id=claim_id,
+        )
+    return {"reset": len(ids)}
 
 
 @app.post("/api/evaluations", operation_id="start_evaluation")

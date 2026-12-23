@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { Approvals } from "./Approvals";
 import { Overview } from "./Overview";
+import { ResetClaims } from "./ResetClaims";
 import { RunPanel } from "./RunPanel";
 import { StartRun } from "./StartRun";
 import { StatusLabel } from "./StatusLabel";
@@ -54,6 +55,9 @@ export function Queue() {
         <StartRun url="/api/dispatches" button="Start a dispatch" body={{}} />
       </section>
       {run && <RunPanel run={run} />}
+      <ResetClaims
+        worked={claims.filter((claim) => claim.status !== "waiting").length}
+      />
       <section className="panel">
         <h2>Claims queue</h2>
         <table>
