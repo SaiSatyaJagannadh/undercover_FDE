@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Confirm } from "./Confirm";
-import { Diff } from "./Diff";
 import { PageHeader } from "./PageHeader";
+import { Proposal } from "./Proposal";
 import {
   cost,
   getJson,
@@ -10,30 +10,38 @@ import {
   type Recipe,
   type Round,
   type Rounds,
+  spentOf,
   STAGES,
   type Stage,
+  when,
 } from "./api";
 import { useHandler } from "./handler";
-import { Chart, History, Recipes } from "./RoundHistory";
+import {
+  Evaluations,
+  History,
+  RecipeLink,
+  Recipes,
+  VersionLink,
+} from "./RoundHistory";
+import { VersionCharts } from "./VersionCharts";
 
 const STEPS: Stage[] = [
   "first_evaluations",
+  "improving",
   "waiting_for_change",
   "evaluating",
+  "verdict",
   "waiting_for_recipe",
-  "finished",
 ];
 
 const WAITING = new Set<Stage>(["waiting_for_change", "waiting_for_recipe"]);
 
-/** Where an open round has got to, as steps. */
-/** The step a round is at: working between steps counts as the next. */
+/** The step a round is at. Once a change is approved, the improver working
+ * counts as the step it is working towards. */
 function stepOf(round: Round): number {
-  if (round.stage !== "improving" && round.stage !== "verdict")
+  if (round.stage !== "improving" || !round.version_tried)
     return STEPS.indexOf(round.stage);
-  return STEPS.indexOf(
-    round.version_tried ? "waiting_for_recipe" : "waiting_for_change",
-  );
+  return STEPS.indexOf(round.verdict ? "waiting_for_recipe" : "evaluating");
 }
 
 function stepClass(i: number, at: number): string | undefined {
@@ -45,7 +53,7 @@ function stepClass(i: number, at: number): string | undefined {
 function Steps({ round }: Readonly<{ round: Round }>) {
   const at = stepOf(round);
   return (
-    <ol className="steps" aria-label="Where the round has got to">
+    <ol className="round-steps" aria-label="Where the round has got to">
       {STEPS.map((step, i) => (
         <li
           key={step}
@@ -59,116 +67,36 @@ function Steps({ round }: Readonly<{ round: Round }>) {
   );
 }
 
-/** The proposal waiting in a round, with approve and reject. */
-function Proposal({
-  round,
-  canDecide,
-  onDone,
-}: Readonly<{ round: Round; canDecide: boolean; onDone: () => void }>) {
-  const [confirming, setConfirming] = useState(false);
-  const [reason, setReason] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
-  const proposal = round.proposal;
-  if (!proposal) return null;
-  const isChange = proposal.kind === "change";
-  const url = `/api/rounds/${String(round.round_id)}`;
-
-  async function decide(action: "approve" | "reject") {
-    setConfirming(false);
-    const body = action === "reject" ? { message: reason } : {};
-    const refusal = await post(`${url}/${action}`, body);
-    setMessage(refusal);
-    if (!refusal) setReason("");
-    onDone();
-  }
-
+function Facts({ round }: Readonly<{ round: Round }>) {
   return (
-    <section className="panel proposal" aria-label="The proposal">
-      <h3>{isChange ? "A change to the claim agent" : "A new recipe"}</h3>
-      <p className="facts">{proposal.args.reason}</p>
-      {isChange && (
-        <p className="facts">
-          Model:{" "}
-          {proposal.model_before !== proposal.args.model ||
-          proposal.reasoning_effort_before !==
-            proposal.args.reasoning_effort ? (
-            <>
-              <span className="removed-text">
-                {proposal.model_before} at {proposal.reasoning_effort_before}
-              </span>{" "}
-              to{" "}
-              <span className="added-text">
-                {proposal.args.model} at {proposal.args.reasoning_effort}
-              </span>
-            </>
+    <dl className="round-facts">
+      <div>
+        <dt>Started</dt>
+        <dd>
+          {round.started_by}, {when(round.started_at)}
+        </dd>
+      </div>
+      <div>
+        <dt>Recipe</dt>
+        <dd>
+          <RecipeLink version={round.recipe_version} />
+        </dd>
+      </div>
+      <div>
+        <dt>Version tried</dt>
+        <dd>
+          {round.version_tried ? (
+            <VersionLink version={round.version_tried} />
           ) : (
-            <span className="mono">
-              {proposal.args.model} at {proposal.args.reasoning_effort}
-            </span>
+            "None yet"
           )}
-        </p>
-      )}
-      <Diff changes={proposal.changes} />
-      {canDecide ? (
-        <div className="decide">
-          <label>
-            Why you reject it, for the improver to read
-            <textarea
-              value={reason}
-              rows={2}
-              onChange={(event) => {
-                setReason(event.target.value);
-              }}
-            />
-          </label>
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="secondary"
-              disabled={!reason.trim()}
-              onClick={() => void decide("reject")}
-            >
-              Reject
-            </button>
-            <button
-              type="button"
-              className="primary"
-              onClick={() => {
-                setConfirming(true);
-              }}
-            >
-              Approve
-            </button>
-          </div>
-        </div>
-      ) : (
-        <p className="notice">
-          Only a handler who can sign off payouts over the limit can approve or
-          reject the improver's proposals.
-        </p>
-      )}
-      {message && (
-        <p role="alert" className="error">
-          {message}
-        </p>
-      )}
-      {confirming && (
-        <Confirm
-          title={isChange ? "Approve this change?" : "Approve this recipe?"}
-          confirm="Approve"
-          onConfirm={() => void decide("approve")}
-          onCancel={() => {
-            setConfirming(false);
-          }}
-        >
-          <p>
-            {isChange
-              ? "It's saved as a new version and evaluated. The rule keeps it only if it does better on the held-out set."
-              : "The next round follows the new recipe."}
-          </p>
-        </Confirm>
-      )}
-    </section>
+        </dd>
+      </div>
+      <div>
+        <dt>Cost</dt>
+        <dd className="mono">{spentOf(round)}</dd>
+      </div>
+    </dl>
   );
 }
 
@@ -178,8 +106,7 @@ function Spent({ round }: Readonly<{ round: Round }>) {
   return (
     <div className="spent">
       <p className="facts">
-        Spent {cost(round.spent.total)} of ${limit.toFixed(2)}: the improver{" "}
-        {cost(round.spent.improver)}, claim agents{" "}
+        The improver {cost(round.spent.improver)}, claim agents{" "}
         {cost(round.spent.evaluations)}, the judge {cost(round.spent.judge)}
       </p>
       <div
@@ -231,10 +158,12 @@ function OpenRound({
         )}
       </div>
       <Steps round={round} />
+      <Facts round={round} />
+      <Spent round={round} />
       {evaluating && (
         <p className="facts">Evaluation {round.evaluations_done} of 3</p>
       )}
-      <Spent round={round} />
+      <Evaluations runs={round.evaluations} />
       {message && (
         <p role="alert" className="error">
           {message}
@@ -262,7 +191,10 @@ function OpenRound({
   );
 }
 
-export function Improvement() {
+/** The rounds; a link such as #/improvement/recipes/3 opens recipe 3. */
+export function Improvement({
+  linkedRecipe,
+}: Readonly<{ linkedRecipe: number | null }>) {
   const handler = useHandler();
   const [page, setPage] = useState<Rounds | null>(null);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
@@ -359,13 +291,15 @@ export function Improvement() {
         />
       )}
       <section className="panel">
-        <h3>Held-out accuracy by version</h3>
-        <Chart points={page.chart} />
+        <h3>Versions tried</h3>
+        <VersionCharts points={page.chart} />
       </section>
-      <h3>Rounds</h3>
-      <History rounds={page.rounds.filter((round) => round !== open)} />
+      <section className="panel">
+        <h3>Rounds</h3>
+        <History rounds={page.rounds} />
+      </section>
       <h3>The improver's recipe</h3>
-      <Recipes recipes={recipes} />
+      <Recipes recipes={recipes} linked={linkedRecipe} />
       {confirming && (
         <Confirm
           title="Start a round?"

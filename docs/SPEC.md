@@ -36,7 +36,7 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 - What the agent is doing on a claim while it works, step by step.
 - The claim agent's configuration in versions: each version's instructions, model and reasoning effort, what it changed, why, who approved it and whether it was kept or rolled back.
 - The settings: the approval limit, the improver's objectives, noise and tolerance, its spending limit for each round and the claim agents at once in its evaluations, with who changed what and when. Only a handler who can sign off payouts over the limit can change them.
-- The Improvement page: the round in progress and where it has got to, what it has spent, the proposal waiting with what it would change, every round with its verdict, a chart of each version's held-out accuracy, and the improver's recipe in versions.
+- The Improvement page: the round in progress and where it has got to, what it has spent, the proposal waiting with what it would change, every round with its verdict, charts of each version's held-out accuracy and grade, and the improver's recipe in versions.
 
 ## Improving the agent
 

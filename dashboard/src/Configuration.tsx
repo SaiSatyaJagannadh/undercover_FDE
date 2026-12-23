@@ -49,10 +49,11 @@ export function VersionChanges({ version }: Readonly<{ version: Version }>) {
   );
 }
 
-export function Configuration() {
+/** The versions; a link such as #/configuration/4 opens what version 4 changed. */
+export function Configuration({ linked }: Readonly<{ linked: number | null }>) {
   const [config, setConfig] = useState<Config | null>(null);
   const [failed, setFailed] = useState(false);
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<number | null>(linked);
 
   useEffect(() => {
     void getJson<Config>("/api/configuration").then(setConfig, () => {

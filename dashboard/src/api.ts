@@ -351,6 +351,16 @@ export interface HeldOutScores {
 
 export type RoundVerdict = "kept" | "rolled_back" | null;
 
+export interface RoundEvaluation {
+  run_id: number;
+  dataset: string;
+  version: number;
+  status: Run["status"];
+  claims: number;
+  /** The measures, once the evaluation has finished. */
+  measures: Measures | null;
+}
+
 export interface Round {
   round_id: number;
   stage: Stage;
@@ -375,13 +385,19 @@ export interface Round {
   started_at: string;
   finished_at: string | null;
   events: RoundEvent[];
-  evaluations: { run_id: number; dataset: string; status: string }[];
+  evaluations: RoundEvaluation[];
   spent: {
     improver: number;
     evaluations: number;
     judge: number;
     total: number;
   };
+}
+
+/** What a round has cost, beside its spending limit. */
+export function spentOf(round: Round): string {
+  const limit = round.settings.round_spending_limit;
+  return `${cost(round.spent.total)} of $${limit.toFixed(2)}`;
 }
 
 export interface ChartPoint {
@@ -409,12 +425,12 @@ export interface Recipe {
 
 /** What each stage of a round means, as the Improvement page says it. */
 export const STAGES: Record<Stage, string> = {
-  first_evaluations: "Evaluating the current version",
+  first_evaluations: "First evaluations",
   improving: "The improver is working",
-  waiting_for_change: "Waiting for a handler to review a change",
-  evaluating: "Evaluating the new version",
-  verdict: "Kept or rolled back by the rule",
-  waiting_for_recipe: "Waiting for a handler to review a new recipe",
+  waiting_for_change: "A change is waiting for approval",
+  evaluating: "Evaluations",
+  verdict: "Verdict",
+  waiting_for_recipe: "A new recipe is waiting for approval",
   finished: "Finished",
   stopped: "Stopped",
 };

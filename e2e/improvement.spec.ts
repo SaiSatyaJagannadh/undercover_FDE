@@ -24,11 +24,12 @@ test("a senior handler approves the improver's change, then stops the round", as
 
   await page.goto("/#/improvement");
   await expect(
-    page.getByText("Waiting for a handler to review a change").first(),
+    page.getByText("A change is waiting for approval").first(),
   ).toBeVisible();
   await expect(
-    page.locator(".added-text", { hasText: "openai/gpt-6-luna at medium" }),
+    page.getByText("openai/gpt-6-luna at medium", { exact: true }),
   ).toBeVisible();
+  await expect(page.getByText("None yet")).toBeVisible();
   await page.getByRole("button", { name: "Approve" }).click();
   await page
     .getByRole("dialog")
@@ -61,9 +62,20 @@ test("a senior handler approves the improver's change, then stops the round", as
     .getByRole("button", { name: "Stop the round" })
     .click();
   await expect(page.getByText("Stopped by Dana Whitfield")).toBeHidden();
-  await page.getByText(`Round ${String(round_id)}`, { exact: true }).click();
+  const history = page.getByRole("table", { name: "Rounds" });
   await expect(
-    page.getByText("The rule: the round ended before its verdict"),
+    history.getByText("the round ended before its verdict"),
+  ).toBeVisible();
+  await expect(
+    history.getByText("Dana Whitfield: Approved the change"),
   ).toBeVisible();
   await expect(page.getByText("Rolled back").first()).toBeVisible();
+
+  await page
+    .getByRole("link", { name: /^Version \d+$/ })
+    .first()
+    .click();
+  await expect(
+    page.getByRole("heading", { name: /^What version \d+ changed$/ }),
+  ).toBeVisible();
 });

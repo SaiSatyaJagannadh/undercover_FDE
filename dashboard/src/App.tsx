@@ -103,9 +103,12 @@ export function App() {
 
 function page(hash: string, claimId: string | undefined) {
   if (claimId) return <ClaimView claimId={claimId} />;
-  if (hash === "#/configuration") return <Configuration />;
+  const version = /^#\/configuration(?:\/(\d+))?$/.exec(hash);
+  if (version)
+    return <Configuration key={hash} linked={Number(version[1]) || null} />;
   if (hash === "#/settings") return <Settings />;
-  if (hash === "#/improvement") return <Improvement />;
+  const recipe = /^#\/improvement(?:\/recipes\/(\d+))?$/.exec(hash);
+  if (recipe) return <Improvement linkedRecipe={Number(recipe[1]) || null} />;
   if (hash === "#/scoreboard") return <Scoreboard />;
   const evaluationId = /^#\/evaluations\/(\d+)$/.exec(hash)?.[1];
   if (evaluationId) return <EvaluationView runId={evaluationId} />;

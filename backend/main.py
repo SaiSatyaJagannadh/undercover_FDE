@@ -1532,6 +1532,16 @@ def finish_round(round_id: int, end: RoundEnd, conn: Conn) -> dict[str, Any]:
     return round_row(conn, round_id)
 
 
+def round_evaluation(conn: Connection, run_id: int) -> dict[str, Any]:
+    """One of a round's evaluations, with its measures once it has finished."""
+    run = get_evaluation(run_id, conn)
+    return {
+        **{key: run[key] for key in ("run_id", "dataset", "version", "status")},
+        "claims": len(run["claims"]),
+        "measures": run["measures"] if run["status"] == "finished" else None,
+    }
+
+
 def round_detail(conn: Connection, round_id: int) -> dict[str, Any]:
     """A round as the Improvement page shows it."""
     found = round_row(conn, round_id)
@@ -1543,12 +1553,14 @@ def round_detail(conn: Connection, round_id: int) -> dict[str, Any]:
     )
     for event in events:
         event["handler"] = handler_name(conn, event.pop("handler_id"))
-    runs = rows(
-        conn,
-        "SELECT run_id, dataset, version, status FROM agent_runs"
-        " WHERE round_id = :id ORDER BY run_id",
-        id=round_id,
-    )
+    runs = [
+        round_evaluation(conn, run["run_id"])
+        for run in rows(
+            conn,
+            "SELECT run_id FROM agent_runs WHERE round_id = :id ORDER BY run_id",
+            id=round_id,
+        )
+    ]
     proposal = found["proposal"]
     if proposal:
         proposal = {**proposal, **proposed_changes(conn, found, proposal)}
@@ -1590,9 +1602,17 @@ def list_rounds(conn: Conn) -> dict[str, Any]:
     tried = sorted(
         {1, *(r["version_tried"] for r in rounds if r["version_tried"])},
     )
+    held_out_runs = [
+        run
+        for found_round in rounds[::-1]
+        for run in found_round["evaluations"]
+        if run["dataset"] == "held_out" and run["measures"]
+    ]
     chart = []
     for version in tried:
-        held_out = scores_of(conn, version)["held_out"]
+        held_out = improve.average(
+            [run["measures"] for run in held_out_runs if run["version"] == version]
+        )
         if held_out:
             chart.append(
                 {

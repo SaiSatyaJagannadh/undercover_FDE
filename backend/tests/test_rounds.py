@@ -178,3 +178,41 @@ def test_a_restart_stops_a_round_at_work_but_not_one_waiting(client):
     client.post("/api/runs/stop")
     state = client.get(f"/api/runs/rounds/{waiting}").json()
     assert state["stage"] == "waiting_for_recipe"
+
+
+def test_a_rounds_evaluations_show_their_measures_once_finished(client):
+    round_id = new_round(client)
+    body = {
+        "n": 5,
+        "version": 1,
+        "model": "openai/gpt-6-luna",
+        "reasoning_effort": "low",
+        "dataset": "held_out",
+        "tiny": False,
+        "round_id": round_id,
+    }
+    run_id = client.post("/api/runs/evaluations", json=body).json()["run_id"]
+    page = client.get("/api/rounds").json()
+    assert page["chart"] == []
+    assert page["rounds"][0]["evaluations"] == [
+        {
+            "run_id": run_id,
+            "dataset": "held_out",
+            "version": 1,
+            "status": "running",
+            "claims": 25,
+            "measures": None,
+        }
+    ]
+    client.post(f"/api/runs/{run_id}/finish")
+    page = client.get("/api/rounds").json()
+    measures = client.get(f"/api/evaluations/{run_id}").json()["measures"]
+    assert page["rounds"][0]["evaluations"][0]["measures"] == measures
+    assert page["chart"] == [
+        {
+            "version": 1,
+            "accuracy": measures["accuracy"],
+            "grade": measures["grade"],
+            "verdict": "kept",
+        }
+    ]
