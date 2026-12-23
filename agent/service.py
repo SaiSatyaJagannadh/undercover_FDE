@@ -22,6 +22,8 @@ from agent import dispatcher, improver, main
 # only one runs at a time. A round's evaluations are part of its own work.
 running = threading.Lock()
 working_on = {"what": "Nothing"}
+# Set once the runs a stopped service left are marked, so no new work is marked too.
+cleaned_up = threading.Event()
 
 
 class DispatchStart(BaseModel):
@@ -49,13 +51,15 @@ def stop_left_running() -> None:
     for _ in range(60):
         try:
             main.call("POST", "/api/runs/stop")
-            return
+            break
         except httpx.HTTPError:
             time.sleep(1)
+    cleaned_up.set()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    cleaned_up.clear()
     stopping = threading.Thread(target=stop_left_running, daemon=True)
     stopping.start()
     yield
@@ -96,6 +100,7 @@ def in_turn(
 
 def release_after(run: Callable[..., Any], *args: Any) -> None:
     try:
+        cleaned_up.wait()
         run(*args)
     finally:
         running.release()

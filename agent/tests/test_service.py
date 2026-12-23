@@ -97,6 +97,26 @@ def test_a_round_starts_in_the_background_and_waits_for_a_handler(api, monkeypat
     assert not service.running.locked()
 
 
+def test_a_round_started_during_a_slow_startup_isnt_stopped(api, monkeypatch):
+    call = main.call
+
+    def slow_to_stop(method, path, *args, **kwargs):
+        if path == "/api/runs/stop":
+            time.sleep(1)
+        return call(method, path, *args, **kwargs)
+
+    def start(handler_id):
+        body = {"thread_id": "round-early", "started_by": handler_id}
+        api.post("/api/runs/rounds", json=body)
+
+    monkeypatch.setattr(main, "call", slow_to_stop)
+    monkeypatch.setattr(improver, "start", start)
+    with TestClient(service.app) as agent:
+        agent.post("/rounds", json={"handler_id": "HND-01"})
+    page = api.get("/api/rounds").json()
+    assert page["rounds"][0]["stage"] != "stopped"
+
+
 def test_an_approval_is_refused_while_a_dispatch_runs_and_nothing_is_recorded(api):
     created = api.post(
         "/api/runs/rounds", json={"thread_id": "round-busy", "started_by": "HND-01"}
