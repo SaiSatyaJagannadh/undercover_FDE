@@ -579,6 +579,18 @@ def start_dispatch(start: DispatchStart, _: Handler) -> dict[str, Any]:
     return agent_service.start("/dispatches", start.model_dump())
 
 
+@app.post("/api/dispatches/stop", operation_id="stop_dispatch")
+def stop_dispatch(conn: Conn, _: Handler) -> dict[str, int]:
+    """Stop the running dispatch: no new claim starts, claims in hand finish."""
+    stopped = run_sql(
+        conn,
+        "UPDATE agent_runs SET status = 'stopped', finished_at = :at"
+        " WHERE kind = 'dispatch' AND status = 'running'",
+        at=now(),
+    )
+    return {"stopped": stopped}
+
+
 class ClaimsReset(BaseModel):
     n: int = Field(ge=1, description="How many worked claims to put back, queue order")
 

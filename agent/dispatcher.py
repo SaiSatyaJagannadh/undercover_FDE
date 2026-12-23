@@ -56,7 +56,13 @@ def fan_out(state: Dispatch) -> list[Send]:
 
 
 def work_claim(state: Task) -> dict[str, Any]:
-    """Work one claim; one that failed and went back to the queue is tried again."""
+    """Work one claim; one that failed and went back to the queue is tried again.
+
+    Once a handler stops the run, no new claim starts.
+    """
+    run = json.loads(main.call("GET", f"/api/runs/{state['run_id']}"))
+    if run["status"] != "running":
+        return {"results": [f"{state['claim_id']}: not started, the run stopped."]}
     line = main.work_claim(state["claim_id"], state["run_id"])
     if main.read_claim(state["claim_id"])["status"] == "waiting":
         line = main.work_claim(state["claim_id"], state["run_id"])

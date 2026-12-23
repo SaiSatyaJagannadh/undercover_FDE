@@ -12,6 +12,7 @@ import { Overview } from "./Overview";
 import { ResetClaims } from "./ResetClaims";
 import { RunPanel } from "./RunPanel";
 import { StartRun } from "./StartRun";
+import { StopDispatch } from "./StopDispatch";
 import { StatusLabel } from "./StatusLabel";
 
 export function Queue() {
@@ -49,15 +50,17 @@ export function Queue() {
       <section className="panel">
         <h2>Dispatch the queue</h2>
         <p className="facts">
-          Works every claim in progress and every waiting claim, oldest
-          submitted first, with up to 25 claim agents at once.
+          A dispatch works every waiting claim and every claim in progress,
+          oldest first. The number sets how many claim agents work at once, not
+          how many claims.
         </p>
         <StartRun url="/api/dispatches" button="Start a dispatch" body={{}} />
+        {run?.status === "running" && <StopDispatch />}
+        <ResetClaims
+          worked={claims.filter((claim) => claim.status !== "waiting").length}
+        />
       </section>
       {run && <RunPanel run={run} />}
-      <ResetClaims
-        worked={claims.filter((claim) => claim.status !== "waiting").length}
-      />
       <section className="panel">
         <h2>Claims queue</h2>
         <table>

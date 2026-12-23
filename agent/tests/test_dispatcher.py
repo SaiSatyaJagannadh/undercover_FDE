@@ -11,6 +11,7 @@ from sqlalchemy import bindparam, text
 from agent import dispatcher, main
 from agent.tests.conftest import ClaimModel
 from backend import db
+from signins import as_handler
 
 
 @pytest.fixture
@@ -162,6 +163,17 @@ def test_a_dispatch_carries_on_and_skips_a_claim_being_resumed(quick):
     assert claim(quick, "CLM-1002")["attempts"] == 1
     assert claim(quick, "CLM-1003")["status"] == "in_progress"
     assert claim(quick, "CLM-1003")["steps"] == []
+
+
+def test_a_stopped_dispatch_starts_no_new_claim(quick):
+    only("CLM-1001", "CLM-1002")
+    settings = dispatcher.settings(2, dispatcher.current())
+    run = quick.post("/api/runs/dispatches", json=settings).json()
+    stopped = quick.post("/api/dispatches/stop", headers=as_handler())
+    assert stopped.json() == {"stopped": 1}
+    dispatcher.work(run["run_id"], 2)
+    assert claim(quick, "CLM-1001")["status"] == "waiting"
+    assert quick.get(f"/api/runs/{run['run_id']}").json()["status"] == "stopped"
 
 
 def test_work_claim_skips_a_claim_already_held(api):

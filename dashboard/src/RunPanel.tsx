@@ -30,36 +30,39 @@ export function RunPanel({ run }: Readonly<{ run: Run }>) {
       {run.claims.length === 0 ? (
         <p>There were no claims to work.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Claim</th>
-              <th>Status</th>
-              <th>Decision</th>
-              <th className="number">Payout</th>
-              <th className="number">Cost</th>
-              <th className="number">Time</th>
-            </tr>
-          </thead>
-          <tbody>
-            {run.claims.map((claim) => (
-              <tr key={claim.claim_id}>
-                <td className="mono">
-                  <a href={`#/claims/${claim.claim_id}`}>{claim.claim_id}</a>
-                </td>
-                <td>
-                  <StatusLabel status={claim.status} />
-                </td>
-                <td>{claim.decision && label(claim.decision)}</td>
-                <td className="number">
-                  {claim.payout === null ? "" : money(claim.payout)}
-                </td>
-                <td className="number mono">{cost(claim.cost)}</td>
-                <td className="number">{seconds(claim.seconds)}</td>
+        <details>
+          <summary>The dispatch's {run.claims.length} claims</summary>
+          <table>
+            <thead>
+              <tr>
+                <th>Claim</th>
+                <th>Status</th>
+                <th>Decision</th>
+                <th className="number">Payout</th>
+                <th className="number">Cost</th>
+                <th className="number">Time</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {run.claims.map((claim) => (
+                <tr key={claim.claim_id}>
+                  <td className="mono">
+                    <a href={`#/claims/${claim.claim_id}`}>{claim.claim_id}</a>
+                  </td>
+                  <td>
+                    <StatusLabel status={claim.status} />
+                  </td>
+                  <td>{claim.decision && label(claim.decision)}</td>
+                  <td className="number">
+                    {claim.payout === null ? "" : money(claim.payout)}
+                  </td>
+                  <td className="number mono">{cost(claim.cost)}</td>
+                  <td className="number">{seconds(claim.seconds)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
       )}
     </section>
   );

@@ -122,3 +122,20 @@ it("resets worked claims back to the queue", async () => {
     expect.objectContaining({ body: JSON.stringify({ n: 1 }) }),
   );
 });
+
+it("stops a running dispatch", async () => {
+  const fetchMock = stubApi({
+    "/api/claims": [summary],
+    "/api/dispatches/latest": run,
+    "/api/dispatches/stop": { stopped: 1 },
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Stop the dispatch" }),
+  );
+  expect(await screen.findByText(/^Stopped\./)).toBeDefined();
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/dispatches/stop",
+    expect.objectContaining({ method: "POST" }),
+  );
+});

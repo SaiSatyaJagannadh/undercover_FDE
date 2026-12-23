@@ -81,7 +81,7 @@ a {
 }
 
 .panel h2,
-.panel h3 {
+.panel h3.subhead {
   margin-top: 0;
 }
 
@@ -792,4 +792,18 @@ fieldset.panel legend + p {
 }
 .events {
   font-size: 0.9rem;
+}
+
+.panel h3.subhead {
+  margin: 1.5rem 0 0.25rem;
+  font-size: 1rem;
+}
+
+.stop-dispatch {
+  margin-top: 0.75rem;
+}
+
+.panel details summary {
+  cursor: pointer;
+  margin: 0.5rem 0;
 }

@@ -14,8 +14,8 @@ export function ResetClaims({ worked }: Readonly<{ worked: number }>) {
   }
 
   return (
-    <section className="panel">
-      <h2>Reset claims</h2>
+    <>
+      <h3 className="subhead">Reset claims</h3>
       <p className="facts">
         Puts worked claims back in the queue as new, waiting claims, first in
         queue order, clearing their decisions and steps. {worked} worked now.
@@ -50,6 +50,6 @@ export function ResetClaims({ worked }: Readonly<{ worked: number }>) {
         </button>
         {message && <p role="status">{message}</p>}
       </form>
-    </section>
+    </>
   );
 }
