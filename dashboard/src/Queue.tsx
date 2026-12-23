@@ -20,6 +20,7 @@ export function Queue() {
   const [run, setRun] = useState<Run | null>(null);
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [count, setCount] = useState(5);
 
   useEffect(() => {
     void getJson<ClaimSummary[]>("/api/claims").then(setClaims, () => {
@@ -50,11 +51,26 @@ export function Queue() {
       <section className="panel">
         <h2>Dispatch the queue</h2>
         <p className="facts">
-          A dispatch works every waiting claim and every claim in progress,
-          oldest first. The number sets how many claim agents work at once, not
-          how many claims.
+          A dispatch works the oldest claims waiting or in progress: as many as
+          you ask for, with up to 25 claim agents at once.
         </p>
-        <StartRun url="/api/dispatches" button="Start a dispatch" body={{}} />
+        <StartRun
+          url="/api/dispatches"
+          button="Start a dispatch"
+          body={{ claims: count }}
+        >
+          <label>
+            Claims to work{" "}
+            <input
+              type="number"
+              min={1}
+              value={count}
+              onChange={(event) => {
+                setCount(Number(event.target.value));
+              }}
+            />
+          </label>
+        </StartRun>
         {run?.status === "running" && <StopDispatch />}
         <ResetClaims
           worked={claims.filter((claim) => claim.status !== "waiting").length}

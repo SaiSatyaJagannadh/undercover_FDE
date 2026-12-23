@@ -115,9 +115,11 @@ def current() -> dict[str, Any]:
     return json.loads(main.call("GET", "/api/versions/current"))
 
 
-def dispatch(n: int) -> int:
-    """Dispatch every claim in progress or waiting, n at once; returns the run."""
-    run = json.loads(main.call("POST", "/api/runs/dispatches", settings(n, current())))
+def dispatch(n: int, claims: int = 25) -> int:
+    """Dispatch the first claims in progress or waiting, oldest first, n at once;
+    returns the run."""
+    body = {**settings(n, current()), "claims": claims}
+    run = json.loads(main.call("POST", "/api/runs/dispatches", body))
     work(run["run_id"], n)
     main.call("POST", f"/api/runs/{run['run_id']}/finish")
     return run["run_id"]

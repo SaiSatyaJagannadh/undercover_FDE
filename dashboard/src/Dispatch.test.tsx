@@ -81,13 +81,16 @@ it("starts a dispatch with N claim agents", async () => {
   const n = await screen.findByLabelText("Claim agents at once");
   expect((n as HTMLInputElement).value).toBe("3");
   fireEvent.change(n, { target: { value: "25" } });
+  fireEvent.change(screen.getByLabelText("Claims to work"), {
+    target: { value: "6" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Start a dispatch" }));
   expect(await screen.findByText("Started.")).toBeDefined();
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/dispatches",
     expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({ n: 25 }),
+      body: JSON.stringify({ n: 25, claims: 6 }),
     }),
   );
 });

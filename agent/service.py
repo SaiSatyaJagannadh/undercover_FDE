@@ -24,11 +24,15 @@ running = threading.Lock()
 working_on = {"what": "Nothing"}
 
 
-class DispatchStart(BaseModel):
+class AgentsAtOnce(BaseModel):
     n: int = Field(ge=1, le=25, description="How many claim agents work at once")
 
 
-class EvaluationStart(DispatchStart):
+class DispatchStart(AgentsAtOnce):
+    claims: int = Field(ge=1, description="How many claims it works, oldest first")
+
+
+class EvaluationStart(AgentsAtOnce):
     dataset: Literal["evaluation", "held_out"]
     tiny: bool = Field(description="Only the set's five tiny claims")
 
@@ -103,8 +107,8 @@ def release_after(run: Callable[..., Any], *args: Any) -> None:
 
 @app.post("/dispatches", operation_id="start_dispatch")
 def start_dispatch(start: DispatchStart, tasks: BackgroundTasks) -> dict[str, str]:
-    """Dispatch every claim in progress or waiting, N at once, in the background."""
-    in_turn(tasks, "A dispatch", dispatcher.dispatch, start.n)
+    """Dispatch the first claims waiting or in progress, N at once, as a task."""
+    in_turn(tasks, "A dispatch", dispatcher.dispatch, start.n, start.claims)
     return {"status": "starting"}
 
 

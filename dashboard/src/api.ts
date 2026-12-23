@@ -386,6 +386,7 @@ export interface Round {
 
 export interface ChartPoint {
   version: number;
+  model: string;
   accuracy: number;
   grade: number | null;
   verdict: RoundVerdict;
@@ -395,6 +396,7 @@ export interface Rounds {
   rounds: Round[];
   open: number | null;
   chart: ChartPoint[];
+  current: number;
 }
 
 export interface Recipe {

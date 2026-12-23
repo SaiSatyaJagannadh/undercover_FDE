@@ -235,6 +235,7 @@ def priced(reply, cost):
 def test_each_model_call_is_recorded_with_its_run(api):
     replies = [priced(reply, 0.002) for reply in script()]
     settings = {"n": 1, "version": 1, "model": "m", "reasoning_effort": "low"}
+    settings["claims"] = 25
     run_id = api.post("/api/runs/dispatches", json=settings).json()["run_id"]
     main.work_claim("CLM-1001", run_id, stub(*replies))
     calls = records("model_calls")

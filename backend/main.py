@@ -41,8 +41,12 @@ class Failure(BaseModel):
     reason: str
 
 
-class DispatchStart(BaseModel):
+class AgentsAtOnce(BaseModel):
     n: int = Field(ge=1, le=25, description="How many claim agents work at once")
+
+
+class DispatchStart(AgentsAtOnce):
+    claims: int = Field(ge=1, description="How many claims it works, oldest first")
 
 
 class RunSettings(BaseModel):
@@ -52,7 +56,7 @@ class RunSettings(BaseModel):
     reasoning_effort: str = Field(description="low, or default for MODEL_NAME's")
 
 
-class EvaluationStart(DispatchStart):
+class EvaluationStart(AgentsAtOnce):
     dataset: Literal["evaluation", "held_out"]
     tiny: bool = Field(description="Only the set's five tiny claims")
 
@@ -61,6 +65,10 @@ class EvaluationSettings(RunSettings):
     dataset: Literal["evaluation", "held_out"]
     tiny: bool
     round_id: int | None = Field(description="The improvement round, or null")
+
+
+class DispatchSettings(RunSettings):
+    claims: int = Field(ge=1, description="How many claims it works, oldest first")
 
 
 Stage = Literal[
@@ -745,8 +753,8 @@ def summarize(claims: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 @app.post("/api/runs/dispatches", operation_id="create_dispatch")
-def create_dispatch(settings: RunSettings, conn: Conn) -> dict[str, Any]:
-    """Create a dispatch of the claims in progress or waiting, oldest first."""
+def create_dispatch(settings: DispatchSettings, conn: Conn) -> dict[str, Any]:
+    """Create a dispatch of the first claims in progress or waiting, oldest first."""
     found = rows(
         conn,
         "SELECT claim_id, record FROM claims WHERE evaluation_id IS NULL"
@@ -760,10 +768,11 @@ def create_dispatch(settings: RunSettings, conn: Conn) -> dict[str, Any]:
         "dataset": None,
         "tiny": 0,
         "round_id": None,
-        **settings.model_dump(),
+        **settings.model_dump(exclude={"claims"}),
     }
     run_id = new_run(conn, run)
-    add_run_claims(conn, run_id, [row["claim_id"] for row in oldest_first])
+    chosen = oldest_first[: settings.claims]
+    add_run_claims(conn, run_id, [row["claim_id"] for row in chosen])
     return get_run(run_id, conn)
 
 
@@ -1584,7 +1593,8 @@ def proposed_changes(
 
 @app.get("/api/rounds", operation_id="list_rounds")
 def list_rounds(conn: Conn) -> dict[str, Any]:
-    """List the rounds, newest first, with the held-out scores of each version tried."""
+    """List the rounds, newest first, the held-out scores of each version tried, and
+    the current version, which the next round builds on."""
     found = rows(conn, "SELECT round_id FROM rounds ORDER BY round_id DESC")
     rounds = [round_detail(conn, row["round_id"]) for row in found]
     tried = sorted(
@@ -1597,13 +1607,19 @@ def list_rounds(conn: Conn) -> dict[str, Any]:
             chart.append(
                 {
                     "version": version,
+                    "model": get_version(version, conn)["model"],
                     "accuracy": held_out["accuracy"],
                     "grade": held_out["grade"],
                     "verdict": get_verdict(conn, version),
                 }
             )
     still_open = next((r["round_id"] for r in rounds if r["stage"] in OPEN), None)
-    return {"rounds": rounds, "open": still_open, "chart": chart}
+    return {
+        "rounds": rounds,
+        "open": still_open,
+        "chart": chart,
+        "current": current_version(conn),
+    }
 
 
 def get_verdict(conn: Connection, version: int) -> str | None:

@@ -58,6 +58,7 @@ SETTINGS = {
     "version": 1,
     "model": "openai/gpt-6-luna",
     "reasoning_effort": "low",
+    "claims": 25,
 }
 
 
@@ -82,6 +83,8 @@ def test_a_dispatch_lists_claims_in_progress_and_waiting_oldest_first(client):
         client.get(f"/api/claims/{claim_id}").json()["submitted_on"] for claim_id in ids
     ]
     assert submitted == sorted(submitted)
+    six = client.post("/api/runs/dispatches", json={**SETTINGS, "claims": 6}).json()
+    assert [claim["claim_id"] for claim in six["claims"]] == ids[:6]
     assert run["status"] == "running"
     assert run["kind"] == "dispatch"
     assert (run["n"], run["model"], run["reasoning_effort"]) == (
@@ -166,7 +169,7 @@ def test_the_queue_shows_timing_and_reason(client):
 
 
 def test_starting_a_dispatch_needs_the_agents_service(client):
-    refused = client.post("/api/dispatches", json={"n": 3})
+    refused = client.post("/api/dispatches", json={"n": 3, "claims": 3})
     assert refused.status_code == 503
     assert refused.json()["detail"] == "The agent's service isn't running"
 
@@ -184,15 +187,15 @@ def test_starting_a_dispatch_passes_n_and_relays_a_refusal(client, monkeypatch):
         return httpx.Response(200, json={"status": "starting"}, request=request)
 
     monkeypatch.setattr(agent_service, "post", service)
-    assert client.post("/api/dispatches", json={"n": 5}).json() == {
+    assert client.post("/api/dispatches", json={"n": 5, "claims": 6}).json() == {
         "status": "starting"
     }
-    refused = client.post("/api/dispatches", json={"n": 5})
+    refused = client.post("/api/dispatches", json={"n": 5, "claims": 6})
     assert (refused.status_code, refused.json()["detail"]) == (
         409,
         "A dispatch is running",
     )
-    assert calls[0] == ("/dispatches", {"n": 5})
+    assert calls[0] == ("/dispatches", {"n": 5, "claims": 6})
 
 
 def decide(client, claim_id, decision, payout):

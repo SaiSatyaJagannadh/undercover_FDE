@@ -14,7 +14,7 @@ import {
   type Stage,
 } from "./api";
 import { useHandler } from "./handler";
-import { Chart, History, Recipes } from "./RoundHistory";
+import { Chart, History, Recipes, Versions } from "./RoundHistory";
 
 const STEPS: Stage[] = [
   "first_evaluations",
@@ -359,8 +359,9 @@ export function Improvement() {
         />
       )}
       <section className="panel">
-        <h3>Held-out accuracy by version</h3>
+        <h3>Versions: which is best</h3>
         <Chart points={page.chart} />
+        <Versions points={page.chart} current={page.current} />
       </section>
       <h3>Rounds</h3>
       <History rounds={page.rounds.filter((round) => round !== open)} />
