@@ -4,7 +4,11 @@ import {
   type APIRequestContext,
   type Page,
 } from "@playwright/test";
-import { E2E_AUTH, E2E_PASSWORD as PASSWORD } from "../playwright.config";
+import {
+  E2E_API_KEY,
+  E2E_AUTH,
+  E2E_PASSWORD as PASSWORD,
+} from "../playwright.config";
 
 export const DANA = "dana.whitfield@undercover.example";
 export const MARCUS = "marcus.oyelaran@undercover.example";
@@ -30,11 +34,19 @@ export async function asHandler(request: APIRequestContext, email = DANA) {
   return { Authorization: `Bearer ${access_token}` };
 }
 
-/** Every page needs a signed-in handler: each test's page starts signed in as Dana. */
+/** Every page needs a signed-in handler: each test's page starts signed in as Dana.
+ * The tests' own API requests play the agent's side, so they carry its key. */
 export const test = base.extend({
   page: async ({ page }, use) => {
     await signIn(page, DANA);
     await use(page);
+  },
+  request: async ({ playwright }, use) => {
+    const request = await playwright.request.newContext({
+      extraHTTPHeaders: { "X-API-Key": E2E_API_KEY },
+    });
+    await use(request);
+    await request.dispose();
   },
 });
 

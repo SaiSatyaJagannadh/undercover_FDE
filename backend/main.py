@@ -3,12 +3,13 @@
 import json
 import os
 import re
+import secrets
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, inspect, text
@@ -191,7 +192,11 @@ Bearer = Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]
 
 def signed_in(credentials: Bearer, conn: Conn) -> dict[str, Any]:
     """The handler whose Supabase sign-in came with the request."""
-    email = auth.email_of(credentials.credentials)
+    return handler_for(credentials.credentials, conn)
+
+
+def handler_for(token: str, conn: Connection) -> dict[str, Any]:
+    email = auth.email_of(token)
     row = one(conn, "SELECT record FROM handlers WHERE email = :email", email=email)
     if row is None:
         raise HTTPException(403, f"{email} isn't one of our handlers")
@@ -199,6 +204,36 @@ def signed_in(credentials: Bearer, conn: Conn) -> dict[str, Any]:
 
 
 Handler = Annotated[dict[str, Any], Depends(signed_in)]
+
+
+def has_key(request: Request) -> bool:
+    """Whether the request carries the agent's API key; never with no key set."""
+    expected = os.getenv("UNDERCOVER_API_KEY")
+    given = request.headers.get("X-API-Key", "")
+    return bool(expected) and secrets.compare_digest(given.encode(), expected.encode())
+
+
+def agent_key(request: Request) -> None:
+    """Refuse a request without the agent's API key."""
+    if not has_key(request):
+        raise HTTPException(401, "This needs the agent's API key")
+
+
+def key_or_handler(request: Request, conn: Conn) -> None:
+    """Refuse a request with neither the agent's API key nor a handler's sign-in."""
+    if has_key(request):
+        return
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(401, "Sign in, or send the agent's API key")
+    handler_for(token, conn)
+
+
+# Who may call a route: the agent's side, either, or a signed-in handler. They
+# add no inputs, so the agent's API document has no key parameter.
+AGENT = [Depends(agent_key)]
+SHARED = [Depends(key_or_handler)]
+SIGNED_IN = [Depends(signed_in)]
 
 
 def senior(handler: dict[str, Any], action: str) -> None:
@@ -261,7 +296,7 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/claims", operation_id="list_claims")
+@app.get("/api/claims", operation_id="list_claims", dependencies=SHARED)
 def list_claims(conn: Conn) -> list[dict[str, Any]]:
     """List the claims queue in order, with each claim's status, decision and timing."""
     queue = rows(
@@ -294,7 +329,7 @@ def list_claims(conn: Conn) -> list[dict[str, Any]]:
     return claims
 
 
-@app.get("/api/claims/{claim_id}", operation_id="get_claim")
+@app.get("/api/claims/{claim_id}", operation_id="get_claim", dependencies=SHARED)
 def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
     """Get one claim in full, with its status, decision and the agent's steps."""
     claim = record(conn, "claims", "claim_id", claim_id)
@@ -319,13 +354,17 @@ def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
     }
 
 
-@app.get("/api/policies/{policy_id}", operation_id="get_policy")
+@app.get("/api/policies/{policy_id}", operation_id="get_policy", dependencies=SHARED)
 def get_policy(policy_id: str, conn: Conn) -> dict[str, Any]:
     """Get a customer's policy: the plan, add-ons, purchase date, trip and travelers."""
     return record(conn, "policies", "policy_id", policy_id)
 
 
-@app.post("/api/policies/{policy_id}/payout", operation_id="calculate_payout")
+@app.post(
+    "/api/policies/{policy_id}/payout",
+    operation_id="calculate_payout",
+    dependencies=AGENT,
+)
 def calculate_payout(
     policy_id: str, request: payout.PayoutRequest, conn: Conn
 ) -> dict[str, Any]:
@@ -334,7 +373,11 @@ def calculate_payout(
     return payout.work_out_payout(policy, request, settings_of(conn)["approval_limit"])
 
 
-@app.get("/api/customers/{customer_id}/claim-history", operation_id="get_claim_history")
+@app.get(
+    "/api/customers/{customer_id}/claim-history",
+    operation_id="get_claim_history",
+    dependencies=SHARED,
+)
 def get_claim_history(customer_id: str, conn: Conn) -> list[dict[str, Any]]:
     """Get a customer's earlier claims, without their contact details."""
     return record(conn, "customers", "customer_id", customer_id)["previous_claims"]
@@ -349,7 +392,7 @@ def sections(document: str) -> dict[str, str]:
     return {part.split(".")[0].removeprefix("## "): part.strip() for part in parts}
 
 
-@app.get("/api/documents", operation_id="list_documents")
+@app.get("/api/documents", operation_id="list_documents", dependencies=SHARED)
 def list_documents() -> list[dict[str, Any]]:
     """List the policy wording and the claims manual with their section headings."""
     return [
@@ -368,6 +411,7 @@ def list_documents() -> list[dict[str, Any]]:
 @app.get(
     "/api/documents/{document}/sections/{number}",
     operation_id="get_document_section",
+    dependencies=SHARED,
 )
 def get_document_section(document: str, number: str) -> dict[str, str]:
     """Get one numbered section of the policy wording or the claims manual."""
@@ -398,7 +442,7 @@ def models_allowed() -> list[dict[str, Any]]:
     return db.load("models.json")
 
 
-@app.get("/api/settings", operation_id="get_settings")
+@app.get("/api/settings", operation_id="get_settings", dependencies=SIGNED_IN)
 def get_settings(conn: Conn) -> dict[str, Any]:
     """Get the platform's settings, the models allowed and the latest changes."""
     changes = rows(
@@ -455,13 +499,15 @@ def current_version(conn: Connection) -> int:
     ).scalar_one()
 
 
-@app.get("/api/versions/current", operation_id="get_current_version")
+@app.get(
+    "/api/versions/current", operation_id="get_current_version", dependencies=SHARED
+)
 def get_current_version(conn: Conn) -> dict[str, Any]:
     """Get the claim agent's current configuration: instructions, model and effort."""
     return get_version(current_version(conn), conn)
 
 
-@app.get("/api/versions/{version}", operation_id="get_version")
+@app.get("/api/versions/{version}", operation_id="get_version", dependencies=SHARED)
 def get_version(version: int, conn: Conn) -> dict[str, Any]:
     """Get one version of the claim agent's configuration, with no scores."""
     found = one(
@@ -475,7 +521,7 @@ def get_version(version: int, conn: Conn) -> dict[str, Any]:
     return found
 
 
-@app.get("/api/configuration", operation_id="get_configuration")
+@app.get("/api/configuration", operation_id="get_configuration", dependencies=SIGNED_IN)
 def get_configuration(conn: Conn) -> dict[str, Any]:
     """Get every version of the configuration, newest first, with what each changed."""
     versions = rows(conn, "SELECT * FROM config_versions ORDER BY version")
@@ -489,7 +535,7 @@ def get_configuration(conn: Conn) -> dict[str, Any]:
     return {"current": current_version(conn), "versions": versions[::-1]}
 
 
-@app.get("/api/handlers", operation_id="list_handlers")
+@app.get("/api/handlers", operation_id="list_handlers", dependencies=SIGNED_IN)
 def list_handlers(conn: Conn) -> list[dict[str, Any]]:
     """List the claims handlers."""
     handlers = rows(conn, "SELECT record FROM handlers ORDER BY handler_id")
@@ -502,7 +548,9 @@ def get_signed_in_handler(handler: Handler) -> dict[str, Any]:
     return handler
 
 
-@app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
+@app.post(
+    "/api/claims/{claim_id}/start", operation_id="start_claim", dependencies=AGENT
+)
 def start_claim(claim_id: str, conn: Conn) -> dict[str, str]:
     """Mark a waiting claim as in progress, counting the attempt.
 
@@ -526,7 +574,7 @@ def start_claim(claim_id: str, conn: Conn) -> dict[str, str]:
     return {"status": "in_progress"}
 
 
-@app.post("/api/claims/{claim_id}/fail", operation_id="fail_claim")
+@app.post("/api/claims/{claim_id}/fail", operation_id="fail_claim", dependencies=AGENT)
 def fail_claim(claim_id: str, failure: Failure, conn: Conn) -> dict[str, str]:
     """Put back a failed claim; its second failure leaves it for a handler."""
     if status_of(conn, claim_id) != "in_progress":
@@ -644,7 +692,7 @@ def start_evaluation(start: EvaluationStart, _: Handler) -> dict[str, Any]:
     return agent_service.start("/evaluations", start.model_dump())
 
 
-@app.get("/api/evaluations", operation_id="list_evaluations")
+@app.get("/api/evaluations", operation_id="list_evaluations", dependencies=SIGNED_IN)
 def list_evaluations(conn: Conn) -> list[dict[str, Any]]:
     """List the evaluations, newest first, with their scoreboard measures."""
     found = rows(
@@ -661,7 +709,9 @@ def list_evaluations(conn: Conn) -> list[dict[str, Any]]:
     ]
 
 
-@app.get("/api/evaluations/{run_id}", operation_id="get_evaluation")
+@app.get(
+    "/api/evaluations/{run_id}", operation_id="get_evaluation", dependencies=SIGNED_IN
+)
 def get_evaluation(run_id: int, conn: Conn) -> dict[str, Any]:
     """Get an evaluation with each claim beside the handler's, and its measures."""
     run = get_run(run_id, conn)
@@ -713,7 +763,9 @@ def get_evaluation(run_id: int, conn: Conn) -> dict[str, Any]:
     }
 
 
-@app.get("/api/dispatches/latest", operation_id="get_latest_dispatch")
+@app.get(
+    "/api/dispatches/latest", operation_id="get_latest_dispatch", dependencies=SIGNED_IN
+)
 def get_latest_dispatch(conn: Conn) -> dict[str, Any] | None:
     """Get the latest dispatch with its claims, cost, time and summary, or null."""
     latest = one(
@@ -752,7 +804,7 @@ def summarize(claims: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-@app.post("/api/runs/dispatches", operation_id="create_dispatch")
+@app.post("/api/runs/dispatches", operation_id="create_dispatch", dependencies=AGENT)
 def create_dispatch(settings: DispatchSettings, conn: Conn) -> dict[str, Any]:
     """Create a dispatch of the first claims in progress or waiting, oldest first."""
     found = rows(
@@ -776,7 +828,7 @@ def create_dispatch(settings: DispatchSettings, conn: Conn) -> dict[str, Any]:
     return get_run(run_id, conn)
 
 
-@app.post("/api/runs/evaluations", operation_id="create_evaluation")
+@app.post("/api/runs/evaluations", operation_id="create_evaluation", dependencies=AGENT)
 def create_evaluation(settings: EvaluationSettings, conn: Conn) -> dict[str, Any]:
     """Create an evaluation: a copy of each claim in the set, out of the queue.
 
@@ -819,7 +871,7 @@ def run_row(conn: Connection, run_id: int) -> dict[str, Any]:
     return run
 
 
-@app.get("/api/runs/{run_id}", operation_id="get_run")
+@app.get("/api/runs/{run_id}", operation_id="get_run", dependencies=AGENT)
 def get_run(run_id: int, conn: Conn) -> dict[str, Any]:
     """Get a dispatch or evaluation with each of its claims, its cost and its time."""
     run = run_row(conn, run_id)
@@ -851,7 +903,7 @@ def get_run(run_id: int, conn: Conn) -> dict[str, Any]:
     return {**run, "tiny": bool(run["tiny"]), "claims": claims, **(totals or {})}
 
 
-@app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
+@app.post("/api/runs/{run_id}/finish", operation_id="finish_run", dependencies=AGENT)
 def finish_run(run_id: int, conn: Conn) -> dict[str, str]:
     """Mark a dispatch or evaluation as finished, the judge grading an evaluation."""
     run = run_row(conn, run_id)
@@ -895,7 +947,7 @@ def grade_evaluation(conn: Connection, run: dict[str, Any]) -> None:
         )
 
 
-@app.post("/api/runs/stop", operation_id="stop_runs")
+@app.post("/api/runs/stop", operation_id="stop_runs", dependencies=AGENT)
 def stop_runs(conn: Conn) -> dict[str, int]:
     """Mark every run left running as stopped, and every round at work: a restart.
 
@@ -916,7 +968,9 @@ def stop_runs(conn: Conn) -> dict[str, int]:
     return {"stopped": stopped}
 
 
-@app.post("/api/claims/{claim_id}/steps", operation_id="record_step")
+@app.post(
+    "/api/claims/{claim_id}/steps", operation_id="record_step", dependencies=AGENT
+)
 def record_step(claim_id: str, step: Step, conn: Conn) -> dict[str, str]:
     """Record one step the agent took on a claim."""
     status_of(conn, claim_id)
@@ -924,7 +978,11 @@ def record_step(claim_id: str, step: Step, conn: Conn) -> dict[str, str]:
     return {"status": "recorded"}
 
 
-@app.post("/api/claims/{claim_id}/model-calls", operation_id="record_model_call")
+@app.post(
+    "/api/claims/{claim_id}/model-calls",
+    operation_id="record_model_call",
+    dependencies=AGENT,
+)
 def record_model_call(claim_id: str, call: ModelCall, conn: Conn) -> dict[str, str]:
     """Record the tokens and cost of one model call on a claim, with its run."""
     status_of(conn, claim_id)
@@ -939,7 +997,7 @@ def record_model_call(claim_id: str, call: ModelCall, conn: Conn) -> dict[str, s
     return {"status": "recorded"}
 
 
-@app.post("/api/claims/{claim_id}/work", operation_id="record_work")
+@app.post("/api/claims/{claim_id}/work", operation_id="record_work", dependencies=AGENT)
 def record_work(claim_id: str, work: Work, conn: Conn) -> dict[str, str]:
     """Record a span of time the agent spent working on a claim, with its run."""
     status_of(conn, claim_id)
@@ -953,7 +1011,11 @@ def record_work(claim_id: str, work: Work, conn: Conn) -> dict[str, str]:
     return {"status": "recorded"}
 
 
-@app.post("/api/claims/{claim_id}/decision", operation_id="record_decision")
+@app.post(
+    "/api/claims/{claim_id}/decision",
+    operation_id="record_decision",
+    dependencies=AGENT,
+)
 def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, Any]:
     """Record the decision on a claim and return the claim; over $1,000 waits."""
     status = status_of(conn, claim_id)
@@ -990,7 +1052,9 @@ def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, 
     return get_claim(claim_id, conn)
 
 
-@app.post("/api/claims/{claim_id}/payment", operation_id="pay_claim")
+@app.post(
+    "/api/claims/{claim_id}/payment", operation_id="pay_claim", dependencies=AGENT
+)
 def pay_claim(claim_id: str, payment: Payment, conn: Conn) -> dict[str, Any]:
     """Pay an approved claim and return it; over $1,000 needs a sign-off first."""
     status_of(conn, claim_id)
@@ -1289,7 +1353,11 @@ def earlier_rounds(conn: Connection, before: int) -> list[dict[str, Any]]:
     return summaries
 
 
-@app.get("/api/runs/rounds/{round_id}/view", operation_id="get_improver_view")
+@app.get(
+    "/api/runs/rounds/{round_id}/view",
+    operation_id="get_improver_view",
+    dependencies=AGENT,
+)
 def get_improver_view(round_id: int, conn: Conn) -> dict[str, Any]:
     """Get what the improver reads: no claim or reason from the held-out set."""
     found = open_round(conn, round_id)
@@ -1316,7 +1384,7 @@ def get_improver_view(round_id: int, conn: Conn) -> dict[str, Any]:
     }
 
 
-@app.post("/api/runs/rounds", operation_id="create_round")
+@app.post("/api/runs/rounds", operation_id="create_round", dependencies=AGENT)
 def create_round(start: RoundStart, conn: Conn) -> dict[str, Any]:
     """Create a round, working to the settings and recipe as they stand now."""
     still_open = one(
@@ -1348,7 +1416,9 @@ def create_round(start: RoundStart, conn: Conn) -> dict[str, Any]:
     return get_round_state(round_id, conn)
 
 
-@app.get("/api/runs/rounds/{round_id}", operation_id="get_round_state")
+@app.get(
+    "/api/runs/rounds/{round_id}", operation_id="get_round_state", dependencies=AGENT
+)
 def get_round_state(round_id: int, conn: Conn) -> dict[str, Any]:
     """Get a round's state for the agent's service, with what it has left to spend."""
     found = round_row(conn, round_id)
@@ -1369,7 +1439,11 @@ def get_round_state(round_id: int, conn: Conn) -> dict[str, Any]:
     }
 
 
-@app.post("/api/runs/rounds/{round_id}/stage", operation_id="update_round_stage")
+@app.post(
+    "/api/runs/rounds/{round_id}/stage",
+    operation_id="update_round_stage",
+    dependencies=AGENT,
+)
 def update_round_stage(round_id: int, stage: RoundStage, conn: Conn) -> dict[str, Any]:
     """Record where an open round has got to."""
     open_round(conn, round_id)
@@ -1384,7 +1458,11 @@ def update_round_stage(round_id: int, stage: RoundStage, conn: Conn) -> dict[str
     return get_round_state(round_id, conn)
 
 
-@app.post("/api/runs/rounds/{round_id}/proposal", operation_id="record_proposal")
+@app.post(
+    "/api/runs/rounds/{round_id}/proposal",
+    operation_id="record_proposal",
+    dependencies=AGENT,
+)
 def record_proposal(round_id: int, proposal: Proposal, conn: Conn) -> dict[str, Any]:
     """Record a proposal from the improver, which waits for a handler."""
     open_round(conn, round_id)
@@ -1401,7 +1479,11 @@ def record_proposal(round_id: int, proposal: Proposal, conn: Conn) -> dict[str, 
     return get_round_state(round_id, conn)
 
 
-@app.post("/api/runs/rounds/{round_id}/decision", operation_id="record_round_decision")
+@app.post(
+    "/api/runs/rounds/{round_id}/decision",
+    operation_id="record_round_decision",
+    dependencies=AGENT,
+)
 def record_round_decision(
     round_id: int, decision: RoundDecision, conn: Conn
 ) -> dict[str, Any]:
@@ -1422,7 +1504,11 @@ def record_round_decision(
     return get_round_state(round_id, conn)
 
 
-@app.post("/api/runs/rounds/{round_id}/versions", operation_id="create_version")
+@app.post(
+    "/api/runs/rounds/{round_id}/versions",
+    operation_id="create_version",
+    dependencies=AGENT,
+)
 def create_version(round_id: int, new: NewVersion, conn: Conn) -> dict[str, Any]:
     """Save an approved change as a new version, under test until its verdict."""
     open_round(conn, round_id)
@@ -1450,7 +1536,11 @@ def create_version(round_id: int, new: NewVersion, conn: Conn) -> dict[str, Any]
     return get_version(version + 1, conn)
 
 
-@app.post("/api/runs/rounds/{round_id}/verdict", operation_id="decide_version")
+@app.post(
+    "/api/runs/rounds/{round_id}/verdict",
+    operation_id="decide_version",
+    dependencies=AGENT,
+)
 def decide_version(round_id: int, conn: Conn) -> dict[str, Any]:
     """Keep the version under test or roll it back by the rule, on held-out runs."""
     found = open_round(conn, round_id)
@@ -1501,7 +1591,11 @@ def decide_version(round_id: int, conn: Conn) -> dict[str, Any]:
     }
 
 
-@app.post("/api/runs/rounds/{round_id}/recipes", operation_id="create_recipe")
+@app.post(
+    "/api/runs/rounds/{round_id}/recipes",
+    operation_id="create_recipe",
+    dependencies=AGENT,
+)
 def create_recipe(round_id: int, new: NewRecipe, conn: Conn) -> dict[str, Any]:
     """Save an approved recipe as the recipe's next version."""
     open_round(conn, round_id)
@@ -1520,7 +1614,11 @@ def create_recipe(round_id: int, new: NewRecipe, conn: Conn) -> dict[str, Any]:
     return {"version": version}
 
 
-@app.post("/api/runs/rounds/{round_id}/cost", operation_id="record_round_cost")
+@app.post(
+    "/api/runs/rounds/{round_id}/cost",
+    operation_id="record_round_cost",
+    dependencies=AGENT,
+)
 def record_round_cost(round_id: int, cost: RoundCost, conn: Conn) -> dict[str, Any]:
     """Record the cost of one of the improver's model calls with its round."""
     open_round(conn, round_id)
@@ -1533,7 +1631,11 @@ def record_round_cost(round_id: int, cost: RoundCost, conn: Conn) -> dict[str, A
     return {"spending_left": left_to_spend(conn, round_row(conn, round_id))}
 
 
-@app.post("/api/runs/rounds/{round_id}/finish", operation_id="finish_round")
+@app.post(
+    "/api/runs/rounds/{round_id}/finish",
+    operation_id="finish_round",
+    dependencies=AGENT,
+)
 def finish_round(round_id: int, end: RoundEnd, conn: Conn) -> dict[str, Any]:
     """Finish an open round, or mark it stopped."""
     open_round(conn, round_id)
@@ -1603,7 +1705,7 @@ def proposed_changes(
     }
 
 
-@app.get("/api/rounds", operation_id="list_rounds")
+@app.get("/api/rounds", operation_id="list_rounds", dependencies=SIGNED_IN)
 def list_rounds(conn: Conn) -> dict[str, Any]:
     """List the rounds, newest first, the held-out scores of each version tried, and
     the current version, which the next round builds on."""
@@ -1648,7 +1750,7 @@ def get_verdict(conn: Connection, version: int) -> str | None:
     ).scalar_one()
 
 
-@app.get("/api/recipes", operation_id="list_recipes")
+@app.get("/api/recipes", operation_id="list_recipes", dependencies=SIGNED_IN)
 def list_recipes(conn: Conn) -> list[dict[str, Any]]:
     """List the improver's recipe in versions, newest first, with what each changed."""
     recipes = rows(conn, "SELECT * FROM recipes ORDER BY version")

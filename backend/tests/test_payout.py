@@ -2,11 +2,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import app
+from signins import AGENT, as_handler
 
 
 @pytest.fixture
 def client():
-    with TestClient(app) as client:
+    with TestClient(app, headers={**as_handler(), **AGENT}) as client:
         yield client
 
 

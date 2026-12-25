@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from backend import agent_service, db, improve
 from backend.main import app
-from signins import MARCUS, as_handler
+from signins import AGENT, MARCUS, as_handler
 
 SETTINGS = json.loads((db.DATA / "settings.json").read_text())
 OLD = {
@@ -19,7 +19,7 @@ OLD = {
 
 @pytest.fixture
 def client():
-    with TestClient(app, headers=as_handler()) as client:
+    with TestClient(app, headers={**as_handler(), **AGENT}) as client:
         yield client
 
 

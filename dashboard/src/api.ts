@@ -72,8 +72,11 @@ export interface Policy {
   travelers: string[];
 }
 
+/** Get from the backend as the signed-in handler. */
 export async function getJson<T>(url: string): Promise<T> {
-  const response = await fetch(url);
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${await accessToken()}` },
+  });
   if (!response.ok)
     throw new Error(`${url} returned ${String(response.status)}`);
   return (await response.json()) as T;
@@ -232,16 +235,6 @@ export async function send(
   return typeof refusal.detail === "string"
     ? refusal.detail
     : `The request was refused (${String(response.status)}).`;
-}
-
-/** Get from the backend as the signed-in handler. */
-export async function getSignedIn<T>(url: string): Promise<T> {
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${await accessToken()}` },
-  });
-  if (!response.ok)
-    throw new Error(`${url} returned ${String(response.status)}`);
-  return (await response.json()) as T;
 }
 
 export interface Handler {

@@ -2,6 +2,7 @@
 round's records. The claim agent's client in agent/main.py has no way to these, so
 the claim agent never reaches the scores or the handlers' decisions."""
 
+import os
 from typing import Any
 
 import httpx
@@ -21,7 +22,12 @@ def backend() -> httpx.Client:
 def call(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
     """Call the backend and return its reply, or raise its refusal."""
     with backend() as client:
-        response = client.request(method, path, json=body)
+        response = client.request(
+            method,
+            path,
+            json=body,
+            headers={"X-API-Key": os.getenv("UNDERCOVER_API_KEY", "")},
+        )
     if not response.is_success:
         raise Refused(response.json().get("detail", response.text))
     return response.json()

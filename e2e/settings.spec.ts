@@ -1,5 +1,5 @@
 import { E2E_BACKEND } from "../playwright.config";
-import { expect, test } from "./fixtures";
+import { asHandler, expect, test } from "./fixtures";
 
 test("the configuration shows the current version and its instructions", async ({
   page,
@@ -30,7 +30,9 @@ test("a senior handler changes a setting after confirming", async ({
   await expect(
     page.getByRole("cell", { name: "Dana Whitfield" }),
   ).toBeVisible();
-  const saved = await request.get(`${E2E_BACKEND}/api/settings`);
+  const saved = await request.get(`${E2E_BACKEND}/api/settings`, {
+    headers: await asHandler(request),
+  });
   const { settings } = (await saved.json()) as {
     settings: { agents_at_once: number };
   };

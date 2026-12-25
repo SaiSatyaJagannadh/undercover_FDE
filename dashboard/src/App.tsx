@@ -7,7 +7,7 @@ import { Scoreboard } from "./Scoreboard";
 import { Improvement } from "./Improvement";
 import { Settings } from "./Settings";
 import { SignIn } from "./SignIn";
-import { getSignedIn, type Handler } from "./api";
+import { getJson, type Handler } from "./api";
 import { onSignIn, signOut } from "./auth";
 import { HandlerContext } from "./handler";
 import "./styles.css";
@@ -49,7 +49,7 @@ function useSignedIn() {
   useEffect(() => onSignIn(setSignedIn), []);
   useEffect(() => {
     if (signedIn)
-      void getSignedIn<Handler>("/api/me").then(setHandler, () => {
+      void getJson<Handler>("/api/me").then(setHandler, () => {
         setHandler(null);
       });
   }, [signedIn]);

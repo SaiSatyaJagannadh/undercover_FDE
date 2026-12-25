@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from backend import judge
 from backend.main import app
-from signins import as_handler, judged
+from signins import AGENT, as_handler, judged
 
 SETTINGS = {"n": 5, "version": 1, "model": "openai/gpt-6-luna"}
 SETTINGS |= {"reasoning_effort": "low", "dataset": "evaluation", "tiny": True}
@@ -20,7 +20,7 @@ CLAIM = {
 
 @pytest.fixture
 def client():
-    with TestClient(app, headers=as_handler()) as client:
+    with TestClient(app, headers={**as_handler(), **AGENT}) as client:
         yield client
 
 

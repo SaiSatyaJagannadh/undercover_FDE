@@ -180,7 +180,7 @@ it("cancels a change and discards it", async () => {
   );
   expect(fetchMock).not.toHaveBeenCalledWith(
     "/api/settings",
-    expect.anything(),
+    expect.objectContaining({ method: "PUT" }),
   );
 });
 

@@ -6,6 +6,7 @@ backend asks it to start a run, and it answers at once, then creates the run
 through the backend and works it in the background, one run at a time.
 """
 
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -63,6 +64,8 @@ def stop_left_running() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if not os.getenv("UNDERCOVER_API_KEY"):
+        raise RuntimeError("UNDERCOVER_API_KEY is missing: add it to .env")
     cleaned_up.clear()
     stopping = threading.Thread(target=stop_left_running, daemon=True)
     stopping.start()

@@ -4,12 +4,12 @@ from sqlalchemy import text
 
 from backend import db, diff
 from backend.main import app
-from signins import MARCUS, as_handler
+from signins import AGENT, MARCUS, as_handler
 
 
 @pytest.fixture
 def client():
-    with TestClient(app, headers=as_handler()) as client:
+    with TestClient(app, headers={**as_handler(), **AGENT}) as client:
         yield client
 
 

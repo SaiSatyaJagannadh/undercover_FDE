@@ -1,5 +1,6 @@
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from sqlalchemy import text
@@ -137,3 +138,12 @@ def test_an_approval_is_refused_while_a_dispatch_runs_and_nothing_is_recorded(ap
     state = api.get(f"/api/runs/rounds/{round_id}").json()
     assert state["stage"] == "waiting_for_recipe"
     assert state["proposal"]["args"]["recipe"] == "Better"
+
+
+def test_the_service_wont_start_without_the_key(monkeypatch):
+    monkeypatch.delenv("UNDERCOVER_API_KEY")
+    with (
+        pytest.raises(RuntimeError, match="UNDERCOVER_API_KEY"),
+        TestClient(service.app),
+    ):
+        pass

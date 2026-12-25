@@ -10,6 +10,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from agent import main
 from backend.main import app
+from signins import AGENT, as_handler
 
 
 class StubModel(GenericFakeChatModel):
@@ -70,7 +71,7 @@ def stub(*replies):
 def api(monkeypatch):
     saver = InMemorySaver()
     monkeypatch.setattr(main, "checkpointer", lambda: saver)
-    with TestClient(app) as client:
+    with TestClient(app, headers={**as_handler(), **AGENT}) as client:
         monkeypatch.setattr(main, "backend", lambda: TestClient(app))
         yield client
 

@@ -7,6 +7,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 KEY = ec.generate_private_key(ec.SECP256R1())
 DANA = "dana.whitfield@undercover.example"
 MARCUS = "marcus.oyelaran@undercover.example"
+# The agent's API key in the tests, and the header the agent's side sends.
+API_KEY = "test-api-key-0123456789abcdefghijklmnop"
+AGENT = {"X-API-Key": API_KEY}
 
 
 def as_handler(email: str = DANA, audience: str = "authenticated") -> dict[str, str]:
