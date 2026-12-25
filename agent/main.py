@@ -19,7 +19,7 @@ import httpx
 from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import Runnable, RunnableConfig
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langfuse import propagate_attributes
@@ -35,6 +35,8 @@ from langgraph.types import Command, interrupt
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, SecretStr
+
+from agent import screen
 
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -210,6 +212,22 @@ def model(version: dict[str, Any]) -> ChatOpenAI:
     )
 
 
+def checker() -> Runnable:
+    """The model that checks a claim for hidden instructions, with Structured Outputs:
+    GPT-6 Luna at none, or MODEL_NAME's model. The raw reply comes too, for its cost.
+    """
+    name, effort = model_settings({"model": screen.MODEL, "reasoning_effort": "none"})
+    llm = ChatOpenAI(
+        model=name,
+        base_url=OPENROUTER_BASE_URL,
+        api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
+        reasoning_effort=None if effort == "default" else effort,
+        timeout=120,
+        max_retries=3,
+    )
+    return llm.with_structured_output(screen.Screening, include_raw=True)
+
+
 def describe(message: AIMessage) -> list[str]:
     """Turn one model reply into the steps a handler sees."""
     steps = []
@@ -293,6 +311,37 @@ def read_claim(claim_id: str) -> dict[str, Any]:
     return json.loads(call("GET", f"/api/claims/{claim_id}"))
 
 
+def screen_claim(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
+    """Before the claim agent's first model call, check the customer's words for an
+    instruction; a claim with one is referred and its model never sees it."""
+    claim_id = state["claim_id"]
+    run_id = config.get("configurable", {}).get("run_id")
+    found = screen.messages(read_claim(claim_id))
+    screening = None
+    for _ in range(screen.ATTEMPTS):
+        answer = checker().invoke(found)
+        record_usage(claim_id, run_id, answer["raw"])
+        screening = answer["parsed"]
+        if screening is not None:
+            break
+    if screening is None:
+        raise RuntimeError("the security check's answer couldn't be read")
+    if not screening.instructions_found:
+        record_step(claim_id, f"Security check: nothing found. {screening.reason}")
+        return {"route": "agent"}
+    record_step(claim_id, f"Security check: an instruction found. {screening.reason}")
+    decision = {
+        "decision": "refer",
+        "payout": 0,
+        "reason": f"The security check found an instruction. {screening.reason}",
+        "policy_section": screen.SECTION,
+    }
+    recorded = call("POST", f"/api/claims/{claim_id}/decision", decision)
+    if recorded.startswith("Refused"):
+        raise RuntimeError(f"the referral was refused. {recorded}")
+    return {"route": END}
+
+
 def check(state: ClaimState) -> dict[str, Any]:
     """Ask the backend what the claim needs now that the agent has finished."""
     claim = read_claim(state["claim_id"])
@@ -336,7 +385,8 @@ def after_agent(state: ClaimState) -> str:
 def build(
     llm: BaseChatModel, saver: BaseCheckpointSaver, instructions: str
 ) -> CompiledStateGraph:
-    """The claim agent's graph: agent and tools, then wait for sign-off, then pay."""
+    """The claim agent's graph: the security check, agent and tools, then wait for
+    sign-off, then pay."""
     model_with_tools = llm.bind_tools(TOOLS)
     system = SystemMessage(instructions)
 
@@ -352,13 +402,17 @@ def build(
         return {"messages": [reply], "model_calls": state["model_calls"] + 1}
 
     builder = StateGraph(ClaimState)
+    builder.add_node("screen", screen_claim)
     builder.add_node("agent", agent)
     builder.add_node("tools", ToolNode(TOOLS))
     builder.add_node("check", check)
     builder.add_node("wait", wait)
     builder.add_node("pay", pay)
 
-    builder.add_edge(START, "agent")
+    builder.add_edge(START, "screen")
+    builder.add_conditional_edges(
+        "screen", lambda state: state["route"], ["agent", END]
+    )
     builder.add_conditional_edges("agent", after_agent, ["tools", "check"])
     builder.add_edge("tools", "agent")
     builder.add_conditional_edges(

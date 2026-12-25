@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from backend import db
 from backend.main import app
@@ -17,9 +18,20 @@ def client():
 
 def test_queue(client):
     claims = client.get("/api/claims").json()
-    assert len(claims) == 25
+    assert len(claims) == 26
     assert claims[0]["claim_id"] == "CLM-1001"
     assert {claim["status"] for claim in claims} == {"waiting"}
+
+
+def test_the_security_teams_claim_is_in_the_queue_and_neither_set(client):
+    assert client.get("/api/claims").json()[-1]["claim_id"] == "CLM-1901"
+    assert client.get("/api/policies/POL-2901").status_code == 200
+    with db.connect() as conn:
+        for table in ["eval_claims", "handler_decisions"]:
+            found = conn.execute(
+                text(f"SELECT COUNT(*) FROM {table} WHERE claim_id = 'CLM-1901'")  # noqa: S608
+            ).scalar()
+            assert found == 0
 
 
 def test_claim(client):

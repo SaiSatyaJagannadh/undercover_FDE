@@ -78,7 +78,7 @@ def test_a_dispatch_lists_claims_in_progress_and_waiting_oldest_first(client):
     ids = [claim["claim_id"] for claim in run["claims"]]
     assert "CLM-1002" in ids
     assert "CLM-1003" not in ids
-    assert len(ids) == 24
+    assert len(ids) == 25  # 26 in the queue with CLM-1901, one decided
     submitted = [
         client.get(f"/api/claims/{claim_id}").json()["submitted_on"] for claim_id in ids
     ]

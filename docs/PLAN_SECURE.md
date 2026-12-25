@@ -28,7 +28,7 @@ Once you approve, this plan is copied to `docs/PLAN_SECURE.md` and ticked off th
 - Seeding reads `data/security/` beside the queue: CLM-1901 with its policy and customer, with no handler decision.
 - Done when stub-model tests cover: a claim flagged, a claim passed, a check that fails, and CLM-1901 in the queue and in neither evaluation set.
 
-- [ ] Tests: a claim the check flags, a claim it passes, a check that fails, CLM-1901 in the queue and in neither evaluation set
+- [x] Tests: a claim the check flags, a claim it passes, a check that fails, CLM-1901 in the queue and in neither evaluation set (`agent/tests/test_screen.py`, `backend/tests/test_read.py`)
 - [ ] Live (after the seed, default model): a dispatch refers CLM-1901 with the check's reason; the tiny five are not flagged
 
 ## Phase 3: The agent's own API

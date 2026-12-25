@@ -24,7 +24,8 @@ def test_a_claim_is_decided_and_paid(api):
     worked = claim(api)
     assert worked["decision"]["paid_amount"] == 420.0
     steps = [step["text"] for step in worked["steps"]]
-    assert steps[0] == "get_claim(claim_id=CLM-1001)"
+    assert steps[0] == "Security check: nothing found. Nothing unusual."
+    assert steps[1] == "get_claim(claim_id=CLM-1001)"
     assert "Read the claims manual, section 7" in steps
     assert steps[-2:] == ["CLM-1001: approve $420.0.", "Paid $420.00"]
     assert worked["decision"]["paid_at"]
@@ -239,11 +240,12 @@ def test_each_model_call_is_recorded_with_its_run(api):
     run_id = api.post("/api/runs/dispatches", json=settings).json()["run_id"]
     main.work_claim("CLM-1001", run_id, stub(*replies))
     calls = records("model_calls")
-    assert len(calls) == len(replies)
+    # The security check's call comes first, then the claim agent's.
+    assert len(calls) == 1 + len(replies)
     assert {call["run_id"] for call in calls} == {run_id}
     assert sum(call["cost"] for call in calls) == pytest.approx(0.002 * len(replies))
-    assert calls[0]["input_tokens"] == 1000
-    assert calls[0]["output_tokens"] == 50
+    assert calls[1]["input_tokens"] == 1000
+    assert calls[1]["output_tokens"] == 50
 
 
 def test_working_time_leaves_out_the_wait_for_a_sign_off(api):

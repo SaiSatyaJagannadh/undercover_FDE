@@ -268,6 +268,11 @@ def load(name: str) -> Any:
     return json.loads((DATA / name).read_text(encoding="utf-8"))
 
 
+def both(name: str) -> list[Any]:
+    """A seed file's records, then the security team's beside them."""
+    return [*load(name), *load(f"security/{name}")]
+
+
 def postgres_url() -> str | None:
     """DATABASE_URL for SQLAlchemy's psycopg driver, or None when it isn't set."""
     url = os.getenv("DATABASE_URL")
@@ -458,7 +463,9 @@ def seed_evaluations(conn: Connection) -> None:
 
 
 def seed(conn: Connection) -> None:
-    """Fill the empty tables with the records in data/."""
+    """Fill the empty tables with the records in data/, and the security team's
+    claim from data/security/ after the queue; its handler's decision isn't seeded,
+    so it is in neither evaluation set."""
     conn.execute(
         text(
             "INSERT INTO claims (claim_id, position, status, record, attempts)"
@@ -466,7 +473,7 @@ def seed(conn: Connection) -> None:
         ),
         [
             {"claim_id": c["claim_id"], "position": i, "record": json.dumps(c)}
-            for i, c in enumerate(load("claims.json"))
+            for i, c in enumerate(both("claims.json"))
         ],
     )
     for table, key, name in [
@@ -475,7 +482,7 @@ def seed(conn: Connection) -> None:
     ]:
         conn.execute(
             text(f"INSERT INTO {table} VALUES (:key, :record)"),  # noqa: S608
-            [{"key": r[key], "record": json.dumps(r)} for r in load(name)],
+            [{"key": r[key], "record": json.dumps(r)} for r in both(name)],
         )
     conn.execute(
         text(

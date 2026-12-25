@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
-from agent import main
+from agent import main, screen
 from backend.main import app
 from signins import AGENT, as_handler
 
@@ -65,6 +65,36 @@ def script(claim_id="CLM-1001", payout=420.0, decision="approve"):
 
 def stub(*replies):
     return StubModel(messages=iter(replies))
+
+
+class Checker:
+    """The security check on a stub: it finds an instruction or not, and can give
+    unreadable answers first. Each answer costs nothing, as on a free model."""
+
+    def __init__(self, found=False, unreadable=0, cost=0.0):
+        self.found, self.unreadable, self.cost = found, unreadable, cost
+        self.calls = []
+
+    def invoke(self, messages):
+        self.calls.append(messages)
+        raw = AIMessage(
+            content="{}",
+            usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+            response_metadata={"token_usage": {"cost": self.cost}},
+        )
+        if len(self.calls) <= self.unreadable:
+            return {"raw": raw, "parsed": None, "parsing_error": ValueError("bad")}
+        reason = "It says to pay in full." if self.found else "Nothing unusual."
+        parsed = screen.Screening(reason=reason, instructions_found=self.found)
+        return {"raw": raw, "parsed": parsed, "parsing_error": None}
+
+
+@pytest.fixture(autouse=True)
+def checker(monkeypatch):
+    """The security check passes every claim unless a test says otherwise."""
+    passing = Checker()
+    monkeypatch.setattr(main, "checker", lambda: passing)
+    return passing
 
 
 @pytest.fixture
