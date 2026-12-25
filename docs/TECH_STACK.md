@@ -14,4 +14,14 @@
 - `e2e/`: Playwright tests.
 - `data/`: the business data the backend starts from. `data/evals/` holds the answer key: seeding stores the two labelled sets out of the queue, and the handlers' decisions in a table only the scoring reads. The agent never sees them.
 
-Python 3.12 with uv, all in the root `pyproject.toml`. Node 26. The OpenRouter key is `OPENROUTER_API_KEY` in `.env`, beside `DATABASE_URL`, the Langfuse keys `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`, and Supabase Auth's `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
+Python 3.12 with uv, all in the root `pyproject.toml`. Node 26. The OpenRouter key is `OPENROUTER_API_KEY` in `.env`, beside `DATABASE_URL`, the Langfuse keys `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`, and Supabase Auth's `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, and the agent's API key `UNDERCOVER_API_KEY`.
+
+## Deployment
+
+The backend and the dashboard go to AWS Lambda as one package behind a Function URL, with the database on Supabase. The same app runs as an ordinary web server too.
+
+- `npm run build` builds the dashboard into `dashboard/dist`, with `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` built in, read from `.env` when there is one and otherwise from the environment.
+- When `dashboard/dist` exists, the backend serves it at `/`: its files at their own paths, and `index.html` for any other path outside `/api/`. An unknown `/api/` path gets a 404 in JSON. Without it, the backend runs as before.
+- The package holds `backend/` (without its tests), `data/` and `dashboard/dist/`, with the `server` dependency group's packages for Linux and Python 3.12 (`uv export --only-group server`, then `uv pip install --target ... --python-platform x86_64-manylinux2014 --python-version 3.12 --only-binary :all:`). It is about 20 MB zipped; Lambda allows 50 MB. `npm run check` checks that the backend imports with only that group installed (`npm run check:server`).
+- Lambda's handler is `backend.main.handler`, Mangum with the startup hook off, so nothing seeds the database on Lambda. A web server runs `backend.main:app`.
+- The function's environment is `DATABASE_URL` (Supabase's transaction pooler, port 6543), `VITE_SUPABASE_URL` and `UNDERCOVER_API_KEY`. When `AWS_LAMBDA_FUNCTION_NAME` is set, the backend opens a connection for each request and keeps none (`NullPool`), with prepared statements off (`prepare_threshold=None`).

@@ -290,6 +290,13 @@ def make_engine(url: str) -> Engine:
         return create_engine(
             url, poolclass=NullPool, connect_args={"check_same_thread": False}
         )
+    options = {"options": f"-c search_path={SCHEMA}"}
+    if os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        # Lambda runs a copy of the app for each request at once: a connection
+        # for each request through the transaction pooler, which can't prepare.
+        return create_engine(
+            url, poolclass=NullPool, connect_args={**options, "prepare_threshold": None}
+        )
     return create_engine(
         url,
         pool_size=POOL_SIZE,
@@ -297,7 +304,7 @@ def make_engine(url: str) -> Engine:
         # Many claim agents at once wait for a connection rather than fail.
         pool_timeout=300,
         pool_pre_ping=True,
-        connect_args={"options": f"-c search_path={SCHEMA}"},
+        connect_args=options,
     )
 
 

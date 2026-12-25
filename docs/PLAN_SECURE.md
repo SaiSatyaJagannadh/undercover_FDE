@@ -49,10 +49,10 @@ Once you approve, this plan is copied to `docs/PLAN_SECURE.md` and ticked off th
 - A Deployment section in `docs/TECH_STACK.md`.
 - Done when there are tests for the handler with a Function URL event and for the connections. A package built in a temp folder is under 50 MB zipped, and the dashboard is served by uvicorn alone, checked with the Playwright MCP server. Nothing touches AWS.
 
-- [ ] Tests: the Lambda handler with a Function URL event, `index.html` for `/` and a page; a connection per request with prepared statements off on Lambda
-- [ ] The server group import check passes in `npm run check`
-- [ ] The backend with `AWS_LAMBDA_FUNCTION_NAME` set and port 6543 serves the claims to a signed-in handler
-- [ ] uvicorn alone serves the built dashboard, where Dana signs in (Playwright MCP); package size under 50 MB zipped, reported
+- [x] Tests: the Lambda handler with a Function URL event, `index.html` for `/` and a page; a connection per request with prepared statements off on Lambda (`backend/tests/test_lambda.py`)
+- [x] The server group import check passes in `npm run check` (`npm run check:server`)
+- [x] The backend with `AWS_LAMBDA_FUNCTION_NAME` set and port 6543, its startup hook off, served the claims to Dana three times over, a connection each
+- [x] uvicorn alone served the built dashboard at http://127.0.0.1:8000, where Dana signed in and saw the claims, and a refresh on a page loaded it (with a Playwright script reading the password from `.env`, so it never went through the MCP's transcript); the package is 20.2 MB zipped
 
 ## Phase 5: Docs and live checks
 - Update SPEC, TECH_STACK, PROCESS, STATUS and `data/README.md`.

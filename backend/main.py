@@ -7,12 +7,15 @@ import secrets
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.openapi.utils import get_openapi
+from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from mangum import Mangum
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, inspect, text
 
@@ -23,6 +26,8 @@ DOCUMENTS = {
     "claims_manual": "the claims manual",
 }
 MAX_ATTEMPTS = 2
+# The dashboard's build, from npm run build, served beside the API when it exists.
+DASHBOARD = Path(__file__).parent.parent / "dashboard" / "dist"
 
 
 class Step(BaseModel):
@@ -1850,3 +1855,25 @@ def reject_proposal(
     if not rejection.message.strip():
         raise HTTPException(422, "Say why, so the improver can do better")
     return decide(conn, round_id, handler, "reject", rejection.message)
+
+
+# Last, so every API route matches first.
+@app.api_route(
+    "/{path:path}",
+    methods=["GET", "HEAD", "POST", "PUT", "DELETE"],
+    operation_id="get_dashboard",
+    include_in_schema=False,
+)
+def get_dashboard(path: str, request: Request) -> FileResponse:
+    """Serve the dashboard's build: its files, and index.html for its pages."""
+    api = path.partition("/")[0] == "api"
+    if api or request.method not in ("GET", "HEAD") or not DASHBOARD.is_dir():
+        raise HTTPException(404, "Not Found")
+    found = (DASHBOARD / path).resolve()
+    if path and found.is_file() and found.is_relative_to(DASHBOARD.resolve()):
+        return FileResponse(found)
+    return FileResponse(DASHBOARD / "index.html")
+
+
+# AWS Lambda's entry point. Nothing seeds the database on Lambda.
+handler = Mangum(app, lifespan="off")
