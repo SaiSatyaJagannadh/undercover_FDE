@@ -63,5 +63,5 @@ Once you approve, this plan is copied to `docs/PLAN_SECURE.md` and ticked off th
   - Dana signs off a held payout, and it's paid once.
   - Report the spend.
 - The live checks need OpenRouter credit and the default model. `.env` has `MODEL_NAME=openrouter/free` now, and I'd remove it then.
-- [ ] `npm run check` green with `.env` moved away
-- [ ] Live checks after one seed, with the spend reported
+- [x] `npm run check` green with `.env` moved away (146 Python tests, 46 vitest, 10 Playwright, and the server group check)
+- [ ] Live checks after one seed, with the spend reported. Not yet: the database is reseeded (26 claims, CLM-1901 last), but the OpenRouter account has no credit and the free model's 50 requests a day were used up, so the check on CLM-1901 was refused with a 429 and the claim stays in progress. Still to run on the default model: a dispatch that refers CLM-1901, a tiny evaluation that flags none of its five, and Dana's sign-off paying a held payout once

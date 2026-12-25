@@ -1,6 +1,6 @@
 # Status
 
-The claims platform from `docs/SPEC.md`: the pilot, built to `docs/PLAN.md`; the agent's harness from `docs/HARNESS.md`, built to `docs/PLAN_HARNESS.md`; durable state from `docs/DURABLE.md`, built to `docs/PLAN_DURABLE.md`; and the swarm and scoreboard from `docs/SWARM.md`, built to `docs/PLAN_SWARM.md`. The improver from `docs/IMPROVE.md` is being built to `docs/PLAN_IMPROVE.md`: phases 1 to 5, sign-in, the configuration's versions with the Settings page, the judge, rounds in the backend, and the improver with its Improvement page, are done.
+The claims platform from `docs/SPEC.md`: the pilot, built to `docs/PLAN.md`; the agent's harness from `docs/HARNESS.md`, built to `docs/PLAN_HARNESS.md`; durable state from `docs/DURABLE.md`, built to `docs/PLAN_DURABLE.md`; and the swarm and scoreboard from `docs/SWARM.md`, built to `docs/PLAN_SWARM.md`. The improver from `docs/IMPROVE.md`, built to `docs/PLAN_IMPROVE.md` (phases 1 to 5; phase 6's live runs wait for OpenRouter credit). The security changes from `docs/SECURE.md`, built to `docs/PLAN_SECURE.md`: the agent's API key, the security check, the agent's own API and a sign-off that pays, and the app ready for Lambda. Their live checks on the default model wait for OpenRouter credit.
 
 ## Built
 
@@ -38,12 +38,13 @@ LangGraph is 1.2.25: 1.2.12 re-raised an error a node's `error_handler` had hand
 uv sync && npm install
 npm run dev                 # backend on :8000, agent's service on :8002, dashboard on :5173, with .env
 npm run seed                # rebuild the database from data/, emptying the scoreboard
+npm run build               # build the dashboard into dashboard/dist, which the backend serves at /
 uv run -m agent CLM-1001    # work one claim, or carry it on; dispatches start from the queue page
 uv run -m backend.score     # the agent's decisions beside the handlers'
 npm run check               # every check; needs no .env, Supabase, Langfuse or OpenRouter
 ```
 
-Settings in `.env`: `OPENROUTER_API_KEY`; `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` and `HANDLER_PASSWORD` for sign-in; `DATABASE_URL`, the Supabase session pooler connection string; `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`; optionally `MODEL_NAME`. `UNDERCOVER_AGENT` sets the agent's service address (default `http://127.0.0.1:8002`).
+Settings in `.env`: `OPENROUTER_API_KEY`; `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` and `HANDLER_PASSWORD` for sign-in; `DATABASE_URL`, the Supabase session pooler connection string; `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`; `UNDERCOVER_API_KEY`, the agent's API key, which the agent's service needs to start; optionally `MODEL_NAME`. `UNDERCOVER_AGENT` sets the agent's service address (default `http://127.0.0.1:8002`).
 
 The agent needs the backend running. It uses `openai/gpt-6-luna` with low reasoning effort, which needs OpenRouter credit; with none, set `MODEL_NAME=openrouter/free` in `.env`. Free models allow 50 requests a day.
 

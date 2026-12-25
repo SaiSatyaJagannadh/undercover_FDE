@@ -19,9 +19,9 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 
 ## Working the queue
 
-- A handler starts a dispatch from the queue page, choosing how many claim agents work at once, from 1 to 25. A dispatch works every claim left in progress and every waiting claim, oldest submitted first. Code chooses the claims and keeps track of the run, with no model, and only one dispatch or evaluation runs at a time.
+- A handler starts a dispatch from the queue page, choosing how many claims it works and how many claim agents work at once, from 1 to 25. A dispatch works the claims left in progress and the waiting claims, oldest submitted first, up to that many. A handler can stop a dispatch: no new claim starts, and the claims in hand finish. Code chooses the claims and keeps track of the run, with no model, and only one dispatch or evaluation runs at a time.
 - The agent works out each payout with our payout rules.
-- When it approves a payout over the approval limit (a setting, $1,000 to start), it stops and waits for a handler, keeping everything it has worked out. As soon as a handler signs off, it picks the claim back up and pays it. Between the sign-off and the payment the claim shows as in progress. If the agent isn't running at that moment, it picks the claim up the next time it runs. The payment records who signed off and when. Only a handler who can sign off payouts over the limit can sign off.
+- When it approves a payout over the approval limit (a setting, $1,000 to start), it stops and waits for a handler, keeping everything it has worked out. A handler's sign-off pays the claim, which is then decided, with no need for the agent; the payment records who signed off and when. Only a handler who can sign off payouts over the limit can sign off.
 - If the agent is stopped partway through a claim, it carries on with that claim from where it got to the next time it runs, and that doesn't count as a new attempt. A claim that hits the model's rate limit or a timeout waits and carries on as the same attempt; if it's still hitting them, it stays in progress for the next dispatch. A claim that fails with any other error goes back in the queue and the same dispatch tries it once more; after a second failure it's left for a handler. One bad claim never stops a dispatch.
 - No claim is ever decided or paid twice.
 
@@ -30,7 +30,7 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 - The queue, with where each claim stands: waiting, in progress, waiting for sign-off or decided.
 - The latest dispatch: each of its claims and where it stands, its model cost and time, and when it finishes a summary from our records: how many claims were approved, declined and referred, each payout waiting for a sign-off, and each claim left for a handler or still in progress.
 - The cost and time of every claim: the tokens and cost of each model call, and the time the agent spends working, leaving out any wait for a sign-off, recorded with the dispatch or evaluation they happened in.
-- Who is signed in. Every handler signs in with their email; the backend checks each action against the signed-in handler.
+- Who is signed in. Every handler signs in with their email; the backend checks each request from the dashboard against the signed-in handler.
 - A scoreboard of evaluations, newest first. An evaluation works copies of one of our labelled sets, whole or its five tiny claims, through the same dispatcher and claim agent, and never touches the queue; nobody signs off a copy. Each shows its set, how many agents at once, the version, model and reasoning effort, decision accuracy, accuracy, the cost of mistakes, the straight-through rate, model cost per claim, time per claim, the whole run's time and the judge's average grade, and opens to its claims beside the handlers' decisions, each with the judge's grade of the agent's explanation.
 - Each claim in full, with the agent's decision and its reasons.
 - What the agent is doing on a claim while it works, step by step.
@@ -44,7 +44,9 @@ The improver is an agent that proposes better versions of the claim agent's conf
 
 ## Rules
 
-- A payout over the approval limit needs a handler's sign-off. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.
+- A payout over the approval limit needs a handler's sign-off. The agent can approve such a claim, but only the sign-off pays it. The system refuses any payment over the limit from the agent, on any claim.
+- Before the claim agent's model sees a claim, a second model checks what the customer wrote for an instruction to whoever handles it. A claim with one is referred to a handler at no payout, with the check's reason, and the claim agent's model never sees it. The improver can't change the check or turn it off.
+- Only the agent's side, with its API key, can record a claim's work, decisions and payments, or what a run or round did. The key never stands in for a signed-in handler.
 - Decisions follow the policy wording and the claims manual. The wording comes first; the manual says how to apply it.
 - Our handlers' own decisions on these claims are in `data/evals/`. We use them to check the agent's work. The claim agent must never see them. The improver reads our handlers' decisions and reasons on the evaluation set, and nothing in the agent reads the held-out set's.
 - Amounts are in US dollars.
