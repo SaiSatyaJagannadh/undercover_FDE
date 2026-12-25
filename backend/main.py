@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.openapi.utils import get_openapi
+from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, inspect, text
@@ -296,6 +298,34 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+# The claim agent's operations: the Gateway makes each one a tool, named by its
+# operation_id and described by its docstring. Ed's build names the documents
+# operations search_documents and read_section; ours are the agent's own tools.
+AGENT_OPERATIONS = {
+    "get_claim",
+    "get_policy",
+    "get_claim_history",
+    "list_documents",
+    "read_section",
+    "calculate_payout",
+    "record_decision",
+    "pay_claim",
+}
+
+
+@app.get("/api/agent/openapi.json", operation_id="get_agent_api", dependencies=SHARED)
+def get_agent_api() -> dict[str, Any]:
+    """Get the API document of the claim agent's operations, with no servers."""
+    routes = [
+        route
+        for route in app.routes
+        if isinstance(route, APIRoute) and route.operation_id in AGENT_OPERATIONS
+    ]
+    return get_openapi(
+        title="UnderCover for the claim agent", version="1", routes=routes
+    )
+
+
 @app.get("/api/claims", operation_id="list_claims", dependencies=SHARED)
 def list_claims(conn: Conn) -> list[dict[str, Any]]:
     """List the claims queue in order, with each claim's status, decision and timing."""
@@ -410,10 +440,10 @@ def list_documents() -> list[dict[str, Any]]:
 
 @app.get(
     "/api/documents/{document}/sections/{number}",
-    operation_id="get_document_section",
+    operation_id="read_section",
     dependencies=SHARED,
 )
-def get_document_section(document: str, number: str) -> dict[str, str]:
+def read_section(document: str, number: str) -> dict[str, str]:
     """Get one numbered section of the policy wording or the claims manual."""
     found = sections(document).get(number)
     if found is None:
@@ -1056,7 +1086,12 @@ def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, 
     "/api/claims/{claim_id}/payment", operation_id="pay_claim", dependencies=AGENT
 )
 def pay_claim(claim_id: str, payment: Payment, conn: Conn) -> dict[str, Any]:
-    """Pay an approved claim and return it; over $1,000 needs a sign-off first."""
+    """Pay an approved claim up to the approval limit; a sign-off pays one over it."""
+    limit = settings_of(conn)["approval_limit"]
+    if payment.amount > limit:
+        raise HTTPException(
+            403, f"A payment over ${limit:,.2f} is paid by a handler's sign-off"
+        )
     status_of(conn, claim_id)
     decision = decision_of(conn, claim_id)
     if decision is None or decision["decision"] != "approve":
@@ -1085,10 +1120,8 @@ def pay_claim(claim_id: str, payment: Payment, conn: Conn) -> dict[str, Any]:
 
 
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
-def sign_off_claim(
-    claim_id: str, handler: Handler, conn: Conn, tasks: BackgroundTasks
-) -> dict[str, str]:
-    """Sign off an approval over the limit; the agent picks the claim up and pays."""
+def sign_off_claim(claim_id: str, handler: Handler, conn: Conn) -> dict[str, str]:
+    """Sign off an approval over the limit and pay it; the claim is decided."""
     if status_of(conn, claim_id) != "waiting_for_signoff":
         raise HTTPException(409, f"{claim_id} is not waiting for sign-off")
     if one(
@@ -1098,18 +1131,21 @@ def sign_off_claim(
     ):
         raise HTTPException(409, f"{claim_id} is an evaluation's copy")
     senior(handler, "sign off a payout over the limit")
+    at = now()
     run_sql(
         conn,
-        "UPDATE decisions SET signed_off_by = :handler, signed_off_at = :at"
-        " WHERE claim_id = :id",
+        "UPDATE decisions SET signed_off_by = :handler, signed_off_at = :at,"
+        " paid_amount = payout, paid_at = :at WHERE claim_id = :id",
         handler=handler["handler_id"],
-        at=now(),
+        at=at,
         id=claim_id,
     )
-    set_status(conn, claim_id, "in_progress")
-    # Runs after the sign-off is saved and the response is sent.
-    tasks.add_task(agent_service.resume, claim_id)
-    return {"status": "in_progress"}
+    set_status(conn, claim_id, "decided")
+    payout = conn.execute(
+        text("SELECT payout FROM decisions WHERE claim_id = :id"), {"id": claim_id}
+    ).scalar_one()
+    add_step(conn, claim_id, f"Signed off by {handler['name']} and paid ${payout:,.2f}")
+    return {"status": "decided"}
 
 
 # The improver's rounds. The agent's service works a round and records it here;

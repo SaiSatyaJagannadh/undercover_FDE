@@ -37,7 +37,7 @@ Once you approve, this plan is copied to `docs/PLAN_SECURE.md` and ticked off th
 - A sign-off records the payment itself and decides the claim, so it no longer calls the agent's service. The `wait` and `pay` nodes then finish a resumed claim without a payment call.
 - Done when there are tests for: the exact operations and no `servers`; an over-limit payment on a claim never approved getting 403; a sign-off that pays once; and a resume that makes no payment call.
 
-- [ ] Tests: the document's exact operations and no `servers`; an over-limit payment refused on a never-approved claim; a sign-off that pays once; a resumed agent makes no payment call
+- [x] Tests: the document's exact operations and no `servers`; an over-limit payment refused on a never-approved claim; a sign-off that pays once; a resumed agent makes no payment call (`backend/tests/test_keys.py`, `backend/tests/test_write.py`, `agent/tests/test_agent.py`). Our documents operations are the agent's own tools, `list_documents` and `read_section` (renamed from `get_document_section`); Ed's build has `search_documents`
 - [ ] Live: Dana signs off a held payout and it is paid once
 
 ## Phase 4: Ready for Lambda

@@ -73,27 +73,32 @@ def test_a_repeated_decision_counts_as_done(client):
     assert decide(client, "decline", 0).status_code == 409
 
 
-def test_over_the_limit_waits_for_sign_off(client):
+def test_over_the_limit_waits_for_sign_off_which_pays_it(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(agent_service.httpx, "post", lambda url, **_: calls.append(url))
     assert decide(client, payout=1250.0).json()["status"] == "waiting_for_signoff"
     assert pay(client, 1250.0).status_code == 403
     assert claim(client)["decision"]["paid_amount"] is None
-    # The agent's service can't be reached in tests, and the sign-off stands.
-    assert sign_off(client).json() == {"status": "in_progress"}
+    assert sign_off(client).json() == {"status": "decided"}
     signed = claim(client)
-    assert signed["status"] == "in_progress"
+    assert signed["status"] == "decided"
     assert signed["decision"]["signed_off_by"] == "HND-01"
     assert signed["decision"]["signed_off_at"]
-    assert signed["decision"]["paid_amount"] is None
-    assert pay(client, 1250.0).json()["decision"]["paid_amount"] == 1250.0
-    assert claim(client)["status"] == "decided"
+    assert signed["decision"]["paid_amount"] == 1250.0
+    assert signed["steps"][-1]["text"] == (
+        "Signed off by Dana Whitfield and paid $1,250.00"
+    )
+    # Paid once: a second sign-off is refused, and the agent's service isn't asked.
+    assert sign_off(client).status_code == 409
+    assert calls == []
 
 
-def test_a_sign_off_tells_the_agent(client, monkeypatch):
-    calls = []
-    monkeypatch.setattr(agent_service.httpx, "post", lambda url, **_: calls.append(url))
-    decide(client, payout=1250.0)
-    sign_off(client)
-    assert calls == ["http://127.0.0.1:1/claims/CLM-1001/resume"]
+def test_a_payment_over_the_limit_is_refused_on_any_claim(client):
+    refused = client.post("/api/claims/CLM-1005/payment", json={"amount": 1000.01})
+    assert refused.status_code == 403
+    assert "$1,000.00" in refused.json()["detail"]
+    unknown = client.post("/api/claims/CLM-9999/payment", json={"amount": 5000})
+    assert unknown.status_code == 403
 
 
 def test_no_sign_off_no_payment_over_the_limit(client):

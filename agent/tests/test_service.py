@@ -13,7 +13,7 @@ from backend.main import app
 from signins import as_handler
 
 
-def test_a_resume_pays_the_signed_off_claim(api, monkeypatch):
+def test_a_resume_ends_the_signed_off_claims_thread(api, monkeypatch):
     main.work_claim("CLM-1001", None, stub(*script(payout=1250.0)))
     api.post("/api/claims/CLM-1001/sign-off", headers=as_handler())
     monkeypatch.setattr(main, "model", lambda _: stub())

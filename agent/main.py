@@ -360,15 +360,19 @@ def check(state: ClaimState) -> dict[str, Any]:
 
 
 def wait(state: ClaimState) -> dict[str, Any]:
-    """Wait for a handler's sign-off; the agent's service resumes the thread."""
+    """Wait for a handler's sign-off, which pays the claim; a resume only ends it."""
     interrupt({"claim_id": state["claim_id"]})
     return {}
 
 
 def pay(state: ClaimState) -> dict[str, Any]:
-    """Pay the approved payout. A repeat after a restart counts as done."""
+    """Pay the approved payout, unless a handler's sign-off has paid it. A repeat
+    after a restart counts as done."""
     claim_id = state["claim_id"]
-    payout = read_claim(claim_id)["decision"]["payout"]
+    decision = read_claim(claim_id)["decision"]
+    if decision["paid_amount"] is not None:
+        return {}
+    payout = decision["payout"]
     paid = call("POST", f"/api/claims/{claim_id}/payment", {"amount": payout})
     if paid.startswith("Refused"):
         raise RuntimeError(f"the payment was refused. {paid}")
@@ -537,7 +541,7 @@ def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
         if started.startswith("Refused"):
             return f"{claim_id}: not started. {started}"
         claim = read_claim(claim_id)
-    elif claim["status"] != "in_progress":
+    elif claim["status"] not in ("in_progress", "decided"):
         return f"{claim_id}: not started. It is {claim['status']}."
     thread_id = f"{claim_id}-{claim['attempts']}"
     settings = config(thread_id, run_id)
@@ -545,9 +549,14 @@ def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
     try:
         version = version_for(run_id)
         graph = build(llm or model(version), checkpointer(), version["instructions"])
+        begin = carry_on(graph, settings, claim)
+        # A decided claim is only carried on to end a thread left waiting for its
+        # sign-off, which has paid it.
+        if claim["status"] == "decided" and not isinstance(begin, Command):
+            return f"{claim_id}: not started. It is decided."
         # One Langfuse session per thread, before and after a sign-off alike.
         with propagate_attributes(session_id=thread_id, tags=tags(run_id)):
-            graph.invoke(carry_on(graph, settings, claim), settings, durability="sync")
+            graph.invoke(begin, settings, durability="sync")
         problem = "it ended without recording a decision"
     except (ModelRateLimitError, ModelTimeoutError):
         raise

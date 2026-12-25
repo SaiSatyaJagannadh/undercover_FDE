@@ -40,17 +40,25 @@ def test_payment_over_the_limit_waits_for_signoff(api):
     assert held.values["model_calls"] == len(script())
 
 
-def test_a_sign_off_picks_the_claim_up_and_pays_it_once(api):
+def test_a_resume_after_a_sign_off_ends_the_claim_without_paying(api, monkeypatch):
     main.work_claim("CLM-1001", None, stub(*script(payout=1250.0)))
     api.post("/api/claims/CLM-1001/sign-off", headers=as_handler())
-    assert claim(api)["status"] == "in_progress"
+    assert claim(api)["status"] == "decided"
+    paths = []
+    sent = main.call
+    monkeypatch.setattr(
+        main,
+        "call",
+        lambda method, path, body=None: paths.append(path) or sent(method, path, body),
+    )
     # The model is not called again: the graph carries on from where it waited.
     line = main.work_claim("CLM-1001", None, stub())
     assert line == "CLM-1001: approve $1,250.00, decided"
+    assert not [path for path in paths if path.endswith("/payment")]
+    assert graph_state("CLM-1001-1").next == ()
     paid = claim(api)
     assert paid["decision"]["paid_amount"] == 1250.0
-    assert paid["decision"]["signed_off_by"] == "HND-01"
-    assert [s["text"] for s in paid["steps"]].count("Paid $1,250.00") == 1
+    assert "Paid $1,250.00" not in [s["text"] for s in paid["steps"]]
     assert main.work_claim("CLM-1001", None, stub()).endswith("It is decided.")
 
 

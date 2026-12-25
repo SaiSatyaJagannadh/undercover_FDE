@@ -46,3 +46,35 @@ def test_with_no_key_set_handlers_work_and_the_agent_is_refused(client, monkeypa
     assert client.post(STEP, json={"text": "x"}, headers=AGENT).status_code == 401
     empty = client.post(STEP, json={"text": "x"}, headers={"X-API-Key": ""})
     assert empty.status_code == 401
+
+
+def test_the_agents_api_has_exactly_its_operations(client):
+    assert client.get("/api/agent/openapi.json").status_code == 401
+    document = client.get("/api/agent/openapi.json", headers=AGENT).json()
+    assert (
+        client.get("/api/agent/openapi.json", headers=as_handler()).json() == document
+    )
+    operations = {
+        operation["operationId"]: operation
+        for path in document["paths"].values()
+        for operation in path.values()
+    }
+    assert set(operations) == {
+        "get_claim",
+        "get_policy",
+        "get_claim_history",
+        "list_documents",
+        "read_section",
+        "calculate_payout",
+        "record_decision",
+        "pay_claim",
+    }
+    assert "servers" not in document
+    # The key is checked in a header the document doesn't mention.
+    for operation in operations.values():
+        names = [p["name"] for p in operation.get("parameters", [])]
+        assert "X-API-Key" not in names
+        assert "\n" not in operation["description"].strip()
+    assert operations["get_claim"]["description"].startswith("Get one claim in full")
+    payment = document["components"]["schemas"]["Payment"]
+    assert list(payment["properties"]) == ["amount"]

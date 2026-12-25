@@ -84,7 +84,7 @@ def health() -> dict[str, str]:
 
 @app.post("/claims/{claim_id}/resume", operation_id="resume_claim")
 def resume_claim(claim_id: str, tasks: BackgroundTasks) -> dict[str, str]:
-    """Pick a signed-off claim back up, in the background, and pay it."""
+    """End a signed-off claim's thread, in the background; the sign-off paid it."""
     tasks.add_task(work, claim_id)
     return {"status": "resuming"}
 
