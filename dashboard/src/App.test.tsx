@@ -215,7 +215,7 @@ it("shows the agent's steps as they arrive", async () => {
       ...claim,
       status: "in_progress",
       decision: null,
-      steps: [{ at: "1", text: "get_claim(claim_id=CLM-1001)" }],
+      steps: [{ at: "1", text: "get_claim()", kind: "tool_call", detail: {} }],
     },
   };
   stubApi(routes);
@@ -225,32 +225,128 @@ it("shows the agent's steps as they arrive", async () => {
   routes["/api/claims/CLM-1001"] = {
     ...claim,
     steps: [
-      { at: "1", text: "get_claim(claim_id=CLM-1001)" },
-      { at: "2", text: "get_policy(policy_id=POL-2001)" },
+      { at: "1", text: "get_claim()", kind: "tool_call", detail: {} },
+      { at: "2", text: "get_policy()", kind: "tool_call", detail: {} },
     ],
   };
   await vi.advanceTimersByTimeAsync(2000);
-  expect(
-    await screen.findByText("get_policy(policy_id=POL-2001)"),
-  ).toBeDefined();
+  expect(await screen.findByText("get_policy()")).toBeDefined();
   vi.useRealTimers();
 });
 
-it("shows the sections the agent read", async () => {
+const manual = {
+  file: "claims_manual.md",
+  source: {
+    system: "Claims operations",
+    owner: "Head of claims operations",
+    reviewed: "2026-09-01",
+  },
+};
+
+it("shows each kind of step, refusals standing out", async () => {
   stubApi({
     "/api/claims/CLM-1001": {
       ...claim,
       steps: [
-        { at: "1", text: "get_claim(claim_id=CLM-1001)" },
-        { at: "2", text: "Read the claims manual, section 7" },
-        { at: "3", text: "Read the claims manual, section 7" },
+        {
+          at: "1",
+          text: "undercover-app___get_claim()",
+          kind: "tool_call",
+          detail: {},
+        },
+        {
+          at: "2",
+          text: "Read the claims manual, section 7, from claims_manual.md",
+          kind: "lookup",
+          detail: {
+            looked_up: "Read the claims manual, section 7",
+            files: [manual],
+          },
+        },
+        {
+          at: "3",
+          text: "Searched memory for 'earlier claims': 1 found",
+          kind: "memory",
+          detail: {},
+        },
+        {
+          at: "4",
+          text: "record_decision was refused by the app: Claims manual section 14",
+          kind: "refusal",
+          detail: { by: "the app" },
+        },
+        {
+          at: "5",
+          text: "The Gateway refused the payment of $420.00",
+          kind: "refusal",
+          detail: { by: "the Gateway" },
+        },
       ],
     },
   });
   window.location.hash = "#/claims/CLM-1001";
   render(<App />);
-  expect(await screen.findByText("What the agent read")).toBeDefined();
-  expect(screen.getByText("the claims manual, section 7")).toBeDefined();
+  expect(await screen.findByText("undercover-app___get_claim()")).toBeDefined();
+  expect(screen.getByText("Context")).toBeDefined();
+  expect(screen.getByText("Memory")).toBeDefined();
+  expect(screen.getByText("Refused by the app")).toBeDefined();
+  const gateway = screen.getByText("Refused by the Gateway");
+  expect(gateway.closest("li")?.className).toContain("step-refusal");
+});
+
+it("lists the context used once each, by file, with its source", async () => {
+  const section = {
+    at: "1",
+    text: "Read the claims manual, section 7, from claims_manual.md",
+    kind: "lookup",
+    detail: { looked_up: "Read the claims manual, section 7", files: [manual] },
+  };
+  stubApi({
+    "/api/claims/CLM-1001": {
+      ...claim,
+      steps: [section, { ...section, at: "2" }],
+    },
+  });
+  window.location.hash = "#/claims/CLM-1001";
+  render(<App />);
+  expect(await screen.findByText("Context used")).toBeDefined();
+  expect(screen.getByText("claims_manual.md")).toBeDefined();
+  expect(
+    screen.getByText(/From Claims operations, owned by Head of claims/),
+  ).toBeDefined();
+  expect(screen.getAllByText("Read the claims manual, section 7")).toHaveLength(
+    1,
+  );
+});
+
+it("shows the whole decision record with its calculation", async () => {
+  stubApi({
+    "/api/claims/CLM-1001": {
+      ...claim,
+      decision: {
+        ...decision,
+        calculation: {
+          lines: [
+            { step: "Suitcase, limited to $150.00", amount: 150 },
+            { step: "Less the deductible", amount: -100 },
+          ],
+          payout: 50,
+        },
+      },
+    },
+  });
+  window.location.hash = "#/claims/CLM-1001";
+  render(<App />);
+  expect(
+    await screen.findByText("How the payout was worked out"),
+  ).toBeDefined();
+  expect(screen.getByText("Suitcase, limited to $150.00")).toBeDefined();
+  expect(screen.getByText("Less the deductible")).toBeDefined();
+  expect(screen.getByText("Payout")).toBeDefined();
+  expect(
+    screen.getByText(/Decided by The UnderCover Agent, version 1 on/),
+  ).toBeDefined();
+  expect(screen.getByText(/claims manual version 2026\.2/)).toBeDefined();
 });
 
 function tile(name: string) {

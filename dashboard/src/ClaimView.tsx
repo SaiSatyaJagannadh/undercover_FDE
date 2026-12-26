@@ -7,6 +7,8 @@ import {
   type Claim,
   type Decision,
   type Policy,
+  type Source,
+  type Step,
 } from "./api";
 import { SignOff } from "./SignOff";
 import { StatusLabel } from "./StatusLabel";
@@ -45,14 +47,6 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
 
   if (failed) return <p>Claim {claimId} could not be loaded.</p>;
   if (!claim) return <p>Loading {claimId}</p>;
-
-  const reads = [
-    ...new Set(
-      claim.steps
-        .map((step) => step.text)
-        .filter((text) => text.startsWith("Read the ")),
-    ),
-  ];
 
   return (
     <>
@@ -100,22 +94,13 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
           <h3>What the agent did</h3>
           {claim.status === "in_progress" && <p>The agent is working.</p>}
           <ol className="steps">
-            {claim.steps.map((step) => (
-              <li key={`${step.at} ${step.text}`}>{step.text}</li>
+            {claim.steps.map((step, index) => (
+              <StepItem key={`${String(index)} ${step.at}`} step={step} />
             ))}
           </ol>
         </section>
       )}
-      {reads.length > 0 && (
-        <section className="panel">
-          <h3>What the agent read</h3>
-          <ul>
-            {reads.map((read) => (
-              <li key={read}>{read.replace("Read ", "")}</li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <ContextUsed steps={claim.steps} />
       <div className="columns">
         <section className="panel">
           <h3>Items</h3>
@@ -141,6 +126,66 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
   );
 }
 
+const KIND_LABELS: Record<Step["kind"], string | null> = {
+  step: null,
+  tool_call: "Tool",
+  lookup: "Context",
+  memory: "Memory",
+  refusal: "Refused",
+};
+
+function StepItem({ step }: Readonly<{ step: Step }>) {
+  const kind = KIND_LABELS[step.kind];
+  const refusal = step.kind === "refusal";
+  return (
+    <li className={`step step-${step.kind}`}>
+      {kind && (
+        <span className="step-kind">
+          {refusal && step.detail.by ? `Refused by ${step.detail.by}` : kind}
+        </span>
+      )}{" "}
+      {step.text}
+    </li>
+  );
+}
+
+/** Everything the agent looked up in the context layer, once each, by file. */
+function ContextUsed({ steps }: Readonly<{ steps: Step[] }>) {
+  const files = new Map<string, { source: Source; lookups: Set<string> }>();
+  for (const step of steps) {
+    if (step.kind !== "lookup") continue;
+    for (const { file, source } of step.detail.files ?? []) {
+      const found = files.get(file) ?? { source, lookups: new Set<string>() };
+      found.lookups.add(
+        (step.detail.looked_up ?? step.text).replace(/, from .*$/, ""),
+      );
+      files.set(file, found);
+    }
+  }
+  if (files.size === 0) return null;
+  return (
+    <section className="panel">
+      <h3>Context used</h3>
+      {[...files].map(([file, { source, lookups }]) => (
+        <div key={file}>
+          <h4>
+            <span className="mono">{file}</span>
+          </h4>
+          <p className="facts">
+            From {source.system}, owned by {source.owner}, reviewed{" "}
+            {source.reviewed}.
+          </p>
+          <ul>
+            {[...lookups].map((lookup) => (
+              <li key={lookup}>{lookup}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function DecisionPanel({ decision }: Readonly<{ decision: Decision }>) {
   return (
     <section className="panel">
@@ -149,7 +194,29 @@ function DecisionPanel({ decision }: Readonly<{ decision: Decision }>) {
         <span className="mono">{money(decision.payout)}</span>
       </h3>
       <p>{decision.reason}</p>
+      {decision.calculation && (
+        <table className="calculation">
+          <caption>How the payout was worked out</caption>
+          <tbody>
+            {decision.calculation.lines.map((line, index) => (
+              <tr key={`${String(index)} ${line.step}`}>
+                <td>{line.step}</td>
+                <td className="mono">{money(line.amount)}</td>
+              </tr>
+            ))}
+            <tr>
+              <th scope="row">Payout</th>
+              <td className="mono">{money(decision.calculation.payout)}</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
       <p className="facts">
+        {decision.decided_by && `Decided by ${decision.decided_by}`}
+        {decision.decided_by && ` on ${when(decision.decided_at)}`}
+        {decision.manual_version &&
+          `, under claims manual version ${decision.manual_version}`}
+        {decision.decided_by && ". "}
         Policy section: {decision.policy_section}.{" "}
         {decision.paid_amount === null
           ? "Not paid."

@@ -115,6 +115,13 @@ def test_a_search_is_kept_to_the_claim_s_customer(api, monkeypatch):
     )
     assert found == "Travels with a cello.\nA delayed flight, paid."
     assert "Searched memory for 'earlier claims': 2 found" in steps(api)
+    recorded = api.get("/api/claims/CLM-1001").json()["steps"]
+    searched, saved_step, _ = [st for st in recorded if st["kind"] == "memory"]
+    assert searched["detail"]["found"] == [
+        "Travels with a cello.",
+        "A delayed flight, paid.",
+    ]
+    assert saved_step["detail"]["saved"].startswith('{"benefit"')
 
 
 class ToolsSeen(StubModel):

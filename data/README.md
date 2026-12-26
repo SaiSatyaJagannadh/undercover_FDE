@@ -5,7 +5,7 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 ## The insurer's systems
 
 - `company.json`: company settings, including the $1,000 payout approval limit the platform starts with.
-- `plans.json`: the three plans (Economy, Premium, First) with their limits, waiting periods and deductibles, and the three add-ons.
+- `plans.json`: the three plans (Economy, Premium, First) with their limits, waiting periods and deductibles, and the three add-ons. The product now seeds the plans from `context/plans.yaml`, data governance's copy; this file stays as it is.
 - `policies.json`: one policy per trip, with the plan, the add-ons, the purchase date, the trip and the travelers.
 - `customers.json`: contact details and claim history, with the date and a one line summary of each earlier claim. This is personal data.
 - `handlers.json`: the claims handlers, with the email they sign in with. Only Dana Whitfield can sign off payouts over the limit.
@@ -17,6 +17,8 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 
 - `policy_wording.md`: the contract with the customer. Short enough to fit in a prompt.
 - `claims_manual.md`: the internal handling manual. Longer, and it holds rules the wording does not, such as the third claim in 12 months, losses to wild animals and meals without receipts.
+
+The product now seeds both documents from `context/`, data governance's copies with their source and version, and the agent reads them through the context layer; these two stay as they are.
 
 ## The evaluation set
 

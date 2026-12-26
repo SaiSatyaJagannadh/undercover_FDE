@@ -92,18 +92,15 @@ def checker() -> Runnable:
     return llm.with_structured_output(screen.Screening, include_raw=True)
 
 
-def describe(message: AIMessage) -> list[str]:
-    """Turn one model reply into the steps a handler sees."""
+def describe(message: AIMessage) -> list[tuple[str, str]]:
+    """Turn one model reply into the steps a handler sees, with their kinds: each
+    tool call, named as the route names it, or the model's reply."""
     steps = []
     for tool_call in message.tool_calls:
-        if tool_call["name"] == "read_section":
-            document = tool_call["args"]["document"].replace("_", " ")
-            steps.append(f"Read the {document}, section {tool_call['args']['number']}")
-            continue
         args = ", ".join(f"{k}={v}" for k, v in tool_call["args"].items())
-        steps.append(f"{tools.tool_name(tool_call['name'])}({args})")
+        steps.append((f"{tools.tool_name(tool_call['name'])}({args})", "tool_call"))
     if not message.tool_calls and message.text:
-        steps.append(message.text)
+        steps.append((message.text, "step"))
     return steps
 
 
@@ -239,7 +236,10 @@ def pay(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
         paid = tools.pay(config, payout)
     except gateway.RefusedByGateway as refusal:
         record_step(
-            claim_id, f"The Gateway refused the payment of ${payout:,.2f}: {refusal}"
+            claim_id,
+            f"The Gateway refused the payment of ${payout:,.2f}: {refusal}",
+            "refusal",
+            {"by": "the Gateway", "tool": "pay_claim"},
         )
         held = call(
             "POST", f"/api/claims/{claim_id}/payment-refused", {"reason": str(refusal)}
@@ -280,7 +280,12 @@ def build(
             return {}
         saved = customers.remember(memory_store, claim)
         if saved:
-            record_step(state["claim_id"], f"Saved to memory: {saved}")
+            record_step(
+                state["claim_id"],
+                f"Saved to memory: {saved}",
+                "memory",
+                {"saved": saved},
+            )
         return {}
 
     def agent(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
@@ -290,8 +295,8 @@ def build(
         reply = model_with_tools.invoke([system, *state["messages"]])
         run_id = config.get("configurable", {}).get("run_id")
         record_usage(state["claim_id"], run_id, reply)
-        for step in describe(reply):
-            record_step(state["claim_id"], step)
+        for text, kind in describe(reply):
+            record_step(state["claim_id"], text, kind)
         return {"messages": [reply], "model_calls": state["model_calls"] + 1}
 
     builder = StateGraph(ClaimState)

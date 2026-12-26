@@ -25,8 +25,17 @@ MAX_ATTEMPTS = 2
 DASHBOARD = Path(__file__).parent.parent / "dashboard" / "dist"
 
 
+STEP_KINDS = Literal["step", "tool_call", "lookup", "memory", "refusal"]
+
+
 class Step(BaseModel):
     text: str
+    kind: STEP_KINDS = Field(
+        description="step; a tool_call; a lookup in the context layer, whose detail"
+        " names what was looked up and its files with their sources; a memory search"
+        " or save; or a refusal, whose detail says by whom"
+    )
+    detail: dict[str, Any] = Field(description="The step's detail, or {}")
 
 
 class Decision(BaseModel):
@@ -376,11 +385,16 @@ def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
         id=claim_id,
     )
     status = row["status"] if row else "waiting"
-    steps = rows(
-        conn,
-        "SELECT at, text FROM steps WHERE claim_id = :id ORDER BY step_id",
-        id=claim_id,
-    )
+    steps = [
+        # Steps recorded before steps had kinds are plain steps.
+        {**s, "kind": s["kind"] or "step", "detail": json.loads(s["detail"] or "{}")}
+        for s in rows(
+            conn,
+            "SELECT at, text, kind, detail FROM steps WHERE claim_id = :id"
+            " ORDER BY step_id",
+            id=claim_id,
+        )
+    ]
     return {
         **claim,
         "status": status,
@@ -600,17 +614,26 @@ def fail(conn: Connection, claim_id: str, reason: str) -> str:
     row = one(conn, "SELECT attempts FROM claims WHERE claim_id = :id", id=claim_id)
     status = "needs_handler" if row and row["attempts"] >= MAX_ATTEMPTS else "waiting"
     set_status(conn, claim_id, status)
-    add_step(conn, claim_id, f"Failed: {reason}")
+    add_step(conn, claim_id, f"Failed: {reason}", "refusal", {"by": "the agent"})
     return status
 
 
-def add_step(conn: Connection, claim_id: str, step: str) -> None:
+def add_step(
+    conn: Connection,
+    claim_id: str,
+    step: str,
+    kind: str = "step",
+    detail: dict[str, Any] | None = None,
+) -> None:
     run_sql(
         conn,
-        "INSERT INTO steps (claim_id, at, text) VALUES (:id, :at, :text)",
+        "INSERT INTO steps (claim_id, at, text, kind, detail)"
+        " VALUES (:id, :at, :text, :kind, :detail)",
         id=claim_id,
         at=now(),
         text=step,
+        kind=kind,
+        detail=json.dumps(detail or {}),
     )
 
 
@@ -988,7 +1011,7 @@ def stop_runs(conn: Conn) -> dict[str, int]:
 def record_step(claim_id: str, step: Step, conn: Conn) -> dict[str, str]:
     """Record one step the agent took on a claim."""
     status_of(conn, claim_id)
-    add_step(conn, claim_id, step.text)
+    add_step(conn, claim_id, step.text, step.kind, step.detail)
     return {"status": "recorded"}
 
 

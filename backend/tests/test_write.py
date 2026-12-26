@@ -43,10 +43,16 @@ def claim(client):
 
 def test_start_and_steps(client):
     assert client.post(f"{CLAIM}/start").json() == {"status": "in_progress"}
-    client.post(f"{CLAIM}/steps", json={"text": "Read the claim"})
+    client.post(
+        f"{CLAIM}/steps", json={"text": "Read the claim", "kind": "step", "detail": {}}
+    )
     assert [step["text"] for step in claim(client)["steps"]] == ["Read the claim"]
     assert (
-        client.post("/api/claims/CLM-9999/steps", json={"text": "x"}).status_code == 404
+        client.post(
+            "/api/claims/CLM-9999/steps",
+            json={"text": "x", "kind": "step", "detail": {}},
+        ).status_code
+        == 404
     )
 
 

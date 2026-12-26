@@ -14,7 +14,7 @@ def client():
 
 
 def test_an_agent_route_needs_the_right_key(client):
-    body = {"text": "Read the claim"}
+    body = {"text": "Read the claim", "kind": "step", "detail": {}}
     assert client.post(STEP, json=body).status_code == 401
     wrong = client.post(STEP, json=body, headers={"X-API-Key": "wrong"})
     assert wrong.status_code == 401
@@ -43,8 +43,17 @@ def test_health_stays_open(client):
 def test_with_no_key_set_handlers_work_and_the_agent_is_refused(client, monkeypatch):
     monkeypatch.delenv("UNDERCOVER_API_KEY")
     assert client.get("/api/claims", headers=as_handler()).status_code == 200
-    assert client.post(STEP, json={"text": "x"}, headers=AGENT).status_code == 401
-    empty = client.post(STEP, json={"text": "x"}, headers={"X-API-Key": ""})
+    assert (
+        client.post(
+            STEP, json={"text": "x", "kind": "step", "detail": {}}, headers=AGENT
+        ).status_code
+        == 401
+    )
+    empty = client.post(
+        STEP,
+        json={"text": "x", "kind": "step", "detail": {}},
+        headers={"X-API-Key": ""},
+    )
     assert empty.status_code == 401
 
 

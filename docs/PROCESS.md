@@ -1,6 +1,6 @@
 # Process
 
-`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, the agent's service and the dashboard, with the settings in `.env`. `npm run seed` rebuilds the database from `data/`, emptying the scoreboard. The tests never read `.env`.
+`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, the agent's service, the context layer (`uv run -m context`, on :8006) and the dashboard, with the settings in `.env`. `npm run seed` rebuilds the database from `data/`, emptying the scoreboard. The tests never read `.env`.
 
 Live trials with the real model are dispatches, evaluations and improvement rounds started from the dashboard, signed in, after one `npm run seed`. `.env` needs `UNDERCOVER_API_KEY` (at least 32 characters, such as `secrets.token_urlsafe(32)`): the agent's service won't start without it. `npm run build` builds the dashboard into `dashboard/dist`, which the backend then serves at `/`. A tiny evaluation (five claims) is the cheapest check of the agent's quality; a round spends at most its spending limit.
 
@@ -33,7 +33,7 @@ When the last phase is done, run `npm run check` and report the results.
 
 ## Rules
 
-- Add tests with each change. Tests never call a model, the judge, the security check, Supabase Auth or AWS; use stubs and stand-ins. The tests use their own API key (`signins.py`, and `E2E_API_KEY` in `playwright.config.ts`).
+- Add tests with each change. Tests never call a model, the judge, the security check, Supabase Auth, AWS, the Gateway or AgentCore Memory; use stubs and stand-ins (a stand-in Gateway in `agent/tests/test_routes.py`, a stand-in memory in `agent/tests/test_memory.py`, the context layer in-process). A test that records an approval works out a matching calculation first, with its suite's helper (`signins.py`, `e2e/fixtures.ts`, `agent/tests/conftest.py`). The tests use their own API key (`signins.py`, and `E2E_API_KEY` in `playwright.config.ts`).
 - Outside a plan, commit each change once you have checked it.
 - Run `npm run check` before you hand work over.
 - Never use `git commit --no-verify`.

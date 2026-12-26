@@ -28,7 +28,7 @@ def test_a_claim_is_decided_and_paid(api):
     steps = [step["text"] for step in worked["steps"]]
     assert steps[0] == "Security check: nothing found. Nothing unusual."
     assert steps[1] == "get_claim()"
-    assert "Read the claims manual, section 7" in steps
+    assert "Read the claims manual, section 7, from claims_manual.md" in steps
     assert steps[-2:] == ["CLM-1001: approve $420.0.", "Paid $420.00"]
     assert worked["decision"]["paid_at"]
     assert worked["decision"]["decided_by"] == "The UnderCover Agent, version 1"
@@ -154,7 +154,7 @@ def test_the_cli_works_one_claim(api, monkeypatch, capsys):
 
 def test_describe():
     message = tool_call("get_policy", {"policy_id": "POL-2001"})
-    assert main.describe(message) == ["get_policy(policy_id=POL-2001)"]
+    assert main.describe(message) == [("get_policy(policy_id=POL-2001)", "tool_call")]
 
 
 def test_the_model_comes_from_the_version(monkeypatch):

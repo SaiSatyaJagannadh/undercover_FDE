@@ -6,6 +6,7 @@ policy and its customer, so the model acts only on its own claim and reads only 
 own customer's data (claims manual section 11).
 """
 
+import json
 import os
 from types import ModuleType
 from typing import Annotated, Any, Literal
@@ -33,18 +34,63 @@ def known(config: RunnableConfig) -> dict[str, Any]:
     return config.get("configurable", {})
 
 
-def use(config: RunnableConfig, target: str, operation: str, **arguments: Any) -> str:
-    """Call one tool on the route; the Gateway's refusal is recorded on the claim
-    and goes back to the model as a refusal, so the claim's work goes on."""
-    way = route()
+# What a lookup in the context layer looked up, in words.
+LOOKED_UP = {
+    "lookup_term": lambda a: f"Looked up the term {a['term']!r}",
+    "describe_fields": lambda a: f"Looked up the fields of a {a['record']}",
+    "get_plan": lambda a: f"Looked up the {a['plan']} plan",
+    "get_claim_rules": lambda a: "Looked up the claim rules",
+    "search_reference_data": lambda a: (
+        f"Searched the reference data for {a['query']!r}"
+    ),
+    "search_documents": lambda a: f"Searched the documents for {a['query']!r}",
+    "read_section": lambda a: (
+        f"Read the {a['document'].replace('_', ' ')}, section {a['number']}"
+    ),
+}
+
+
+def files_in(answer: dict[str, Any]) -> list[dict[str, Any]]:
+    """The files an answer came from, each with its source, once each."""
+    found = answer.get("sections", [answer]) if "file" not in answer else [answer]
+    files = {f["file"]: {"file": f["file"], "source": f["source"]} for f in found}
+    return list(files.values())
+
+
+def lookup(
+    claim_id: str, operation: str, arguments: dict[str, Any], reply: str
+) -> None:
+    """Record a lookup in the context layer, with where it came from."""
     try:
-        return way.call(target, operation, arguments)
+        files = files_in(json.loads(reply))
+    except (ValueError, KeyError, TypeError):
+        files = []
+    text = LOOKED_UP[operation](arguments)
+    if files:
+        text += f", from {', '.join(f['file'] for f in files)}"
+    api.record_step(claim_id, text, "lookup", {"looked_up": text, "files": files})
+
+
+def use(config: RunnableConfig, target: str, operation: str, **arguments: Any) -> str:
+    """Call one tool on the route and record what came of it on the claim: a lookup
+    with its source, or a refusal. The Gateway's refusal goes back to the model as
+    a refusal too, so the claim's work goes on."""
+    way = route()
+    claim_id = known(config)["claim_id"]
+    named = way.name(target, operation)
+    try:
+        reply = way.call(target, operation, arguments)
     except gateway.RefusedByGateway as refusal:
-        named = way.name(target, operation)
-        api.record_step(
-            known(config)["claim_id"], f"The Gateway refused {named}: {refusal}"
-        )
+        text = f"The Gateway refused {named}: {refusal}"
+        api.record_step(claim_id, text, "refusal", {"by": "the Gateway", "tool": named})
         return f"Refused by the Gateway: {refusal}"
+    if reply.startswith("Refused"):
+        by = "the app" if target == APP else "the context layer"
+        text = f"{named} was refused by {by}: {reply.partition(': ')[2]}"
+        api.record_step(claim_id, text, "refusal", {"by": by, "tool": named})
+    elif target == CONTEXT:
+        lookup(claim_id, operation, arguments, reply)
+    return reply
 
 
 def pay(config: RunnableConfig, amount: float) -> str:
@@ -207,7 +253,10 @@ def search_memory(
     except Exception as error:  # noqa: BLE001  the model gets it as a refusal
         return f"Refused: memory couldn't be searched. {error}"
     api.record_step(
-        claim["claim_id"], f"Searched memory for {query!r}: {len(found)} found"
+        claim["claim_id"],
+        f"Searched memory for {query!r}: {len(found)} found",
+        "memory",
+        {"query": query, "found": found},
     )
     return "\n".join(found) or "Nothing remembered about this customer yet."
 

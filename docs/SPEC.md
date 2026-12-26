@@ -32,8 +32,8 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 - The cost and time of every claim: the tokens and cost of each model call, and the time the agent spends working, leaving out any wait for a sign-off, recorded with the dispatch or evaluation they happened in.
 - Who is signed in. Every handler signs in with their email; the backend checks each request from the dashboard against the signed-in handler.
 - A scoreboard of evaluations, newest first. An evaluation works copies of one of our labelled sets, whole or its five tiny claims, through the same dispatcher and claim agent, and never touches the queue; nobody signs off a copy. Each shows its set, how many agents at once, the version, model and reasoning effort, decision accuracy, accuracy, the cost of mistakes, the straight-through rate, model cost per claim, time per claim, the whole run's time and the judge's average grade, and opens to its claims beside the handlers' decisions, each with the judge's grade of the agent's explanation.
-- Each claim in full, with the agent's decision and its reasons.
-- What the agent is doing on a claim while it works, step by step.
+- Each claim in full, with the agent's whole decision record (claims manual section 14): the decision, the payout with its calculation line by line, the section relied on, the reason, who or what made it and when, the claims manual's version, and for a payout over the limit who signed off and when.
+- What the agent is doing on a claim while it works, step by step: each tool call, each lookup in the context layer with where it came from, each search of and save to memory, and refusals standing out. A Context used panel lists everything it looked up, once each, by file with its source.
 - The claim agent's configuration in versions: each version's instructions, model and reasoning effort, what it changed, why, who approved it and whether it was kept or rolled back.
 - The settings: the approval limit, the improver's objectives, noise and tolerance, its spending limit for each round and the claim agents at once in its evaluations, with who changed what and when. Only a handler who can sign off payouts over the limit can change them.
 - The Improvement page: the round in progress and where it has got to, what it has spent, the proposal waiting with what it would change, every round with its verdict, charts of each version's held-out accuracy and grade, and the improver's recipe in versions.
@@ -50,6 +50,14 @@ The improver is an agent that proposes better versions of the claim agent's conf
 - Decisions follow the policy wording and the claims manual. The wording comes first; the manual says how to apply it.
 - Our handlers' own decisions on these claims are in `data/evals/`. We use them to check the agent's work. The claim agent must never see them. The improver reads our handlers' decisions and reasons on the evaluation set, and nothing in the agent reads the held-out set's.
 - Amounts are in US dollars.
+
+## The agent's sources
+
+- **The context layer** is the business's data from other systems, which data governance keeps in `context/`: what the data means, the defined terms, the plans, the claim rules, outside reference data, and the policy wording and the claims manual. The agent only reads it, and each answer names its file and that file's source. Seeding loads the plans and the two documents from it.
+- **Memory** is the agent's own notes on each customer, in AgentCore Memory in our own AWS account: after each claim it decides, the claim (never its story or documents) and the decision. A customer's memories are used only for that customer's claims (claims manual section 11), never for the security check's referrals or in evaluations. The claim history in our records still counts for repeat claims.
+- **The database** is the system of record, reached only through the app.
+- Through the AgentCore Gateway, the model's tools and the payment are covered by the Gateway's Policy. A payment the Gateway refuses waits for a handler's sign-off, as an approval over the limit does.
+- A decision record that falls short of claims manual section 14 is refused, and the agent puts it right: an approval needs its calculation, and pays what it worked out.
 
 ## Our records
 

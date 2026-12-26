@@ -104,6 +104,9 @@ Table(
     Column("claim_id", Text),
     Column("at", Text),
     Column("text", Text),
+    # step, tool_call, lookup, memory or refusal, and its detail as JSON.
+    Column("kind", Text),
+    Column("detail", Text),
 )
 Table(
     "agent_runs",
@@ -290,6 +293,8 @@ ADDED_COLUMNS = [
     ("decisions", "approval_limit DOUBLE PRECISION"),
     ("decisions", "payment_refused TEXT"),
     ("decisions", "calculation TEXT"),
+    ("steps", "kind TEXT"),
+    ("steps", "detail TEXT"),
     ("decisions", "decided_by TEXT"),
     ("decisions", "manual_version TEXT"),
     ("agent_runs", "version INTEGER"),

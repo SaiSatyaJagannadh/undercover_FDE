@@ -34,11 +34,32 @@ export interface Decision {
   paid_amount: number | null;
   paid_at: string | null;
   payment_refused: string | null;
+  calculation: Calculation | null;
+  decided_by: string | null;
+  manual_version: string | null;
+}
+
+/** An approval's calculation, as calculate_payout worked it out. */
+export interface Calculation {
+  lines: { step: string; amount: number }[];
+  payout: number;
+}
+
+export interface Source {
+  system: string;
+  owner: string;
+  reviewed: string;
 }
 
 export interface Step {
   at: string;
   text: string;
+  kind: "step" | "tool_call" | "lookup" | "memory" | "refusal";
+  detail: {
+    looked_up?: string;
+    files?: { file: string; source: Source }[];
+    by?: string;
+  };
 }
 
 export interface Claim {

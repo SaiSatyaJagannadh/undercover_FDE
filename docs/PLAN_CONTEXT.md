@@ -46,8 +46,8 @@ Approved by the student, who asked for it to be built in the same message. Each 
 - The claim page: refusals stand out, a "Context used" panel grouped by file replaces "What the agent read", and the decision panel shows the calculation line by line, the maker and the manual's version.
 - The docs are updated: SPEC, TECH_STACK, PROCESS, CODE_STANDARDS, STATUS and `data/README.md`.
 
-- [ ] Tests: each kind of step, the Context used panel, the decision panel with a calculation
-- [ ] Docs: SPEC, TECH_STACK, PROCESS, CODE_STANDARDS, STATUS, data/README.md
+- [x] Tests: each kind of step (`agent/tests/test_steps.py`, `agent/tests/test_memory.py`), and on the claim page each kind with refusals standing out, the Context used panel once each by file, the decision panel with its calculation (`dashboard/src/App.test.tsx`)
+- [x] Docs: SPEC, TECH_STACK, PROCESS, CODE_STANDARDS, STATUS, data/README.md
 
 ## Live checks, last, after one `npm run seed`
 

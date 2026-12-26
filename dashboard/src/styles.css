@@ -201,6 +201,53 @@ ol.steps {
   white-space: pre-wrap;
 }
 
+.step-kind {
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
+}
+
+/* A refusal stands out from the other steps. */
+.step-refusal {
+  background: color-mix(in srgb, var(--raspberry) 14%, transparent);
+  border-left: 3px solid var(--raspberry);
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+}
+
+.step-refusal .step-kind {
+  color: var(--raspberry);
+  opacity: 1;
+}
+
+table.calculation {
+  border-collapse: collapse;
+  margin: 0.5rem 0 1rem;
+}
+
+table.calculation caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 0.25rem;
+}
+
+table.calculation td,
+table.calculation th {
+  padding: 0.2rem 1.5rem 0.2rem 0;
+  text-align: left;
+}
+
+table.calculation td.mono {
+  text-align: right;
+}
+
+table.calculation tr:last-child {
+  border-top: 1px solid var(--sea-mist);
+}
+
 pre.instructions {
   white-space: pre-wrap;
   font-family: "Instrument Sans", system-ui, sans-serif;

@@ -96,6 +96,9 @@ export const decision: Decision = {
   paid_amount: 420,
   paid_at: "2026-12-03T10:00:00+00:00",
   payment_refused: null,
+  calculation: null,
+  decided_by: "The UnderCover Agent, version 1",
+  manual_version: "2026.2",
 };
 
 export const claim: Claim = {

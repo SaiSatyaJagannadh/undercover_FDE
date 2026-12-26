@@ -29,5 +29,10 @@ def call(method: str, path: str, body: dict[str, Any] | None = None) -> str:
     return f"Refused ({response.status_code}): {response.text}"
 
 
-def record_step(claim_id: str, text: str) -> None:
-    call("POST", f"/api/claims/{claim_id}/steps", {"text": text})
+def record_step(
+    claim_id: str, text: str, kind: str = "step", detail: dict[str, Any] | None = None
+) -> None:
+    """Record one step on the claim's page: a step, a tool_call, a lookup, memory or
+    a refusal, with its detail."""
+    body = {"text": text, "kind": kind, "detail": detail or {}}
+    call("POST", f"/api/claims/{claim_id}/steps", body)

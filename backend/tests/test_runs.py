@@ -152,7 +152,10 @@ def test_each_run_has_its_own_cost_and_time(client):
 
 def test_the_queue_shows_timing_and_reason(client):
     client.post("/api/claims/CLM-1001/start")
-    client.post("/api/claims/CLM-1001/steps", json={"text": "get_claim()"})
+    client.post(
+        "/api/claims/CLM-1001/steps",
+        json={"text": "get_claim()", "kind": "tool_call", "detail": {}},
+    )
     first = client.get("/api/claims").json()[0]
     assert first["started_at"]
     assert first["decided_at"] is None
