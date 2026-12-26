@@ -18,6 +18,7 @@ export interface ClaimSummary {
   payout: number | null;
   paid_amount: number | null;
   reason: string | null;
+  payment_refused: string | null;
   started_at: string | null;
   decided_at: string | null;
 }
@@ -32,6 +33,7 @@ export interface Decision {
   signed_off_at: string | null;
   paid_amount: number | null;
   paid_at: string | null;
+  payment_refused: string | null;
 }
 
 export interface Step {

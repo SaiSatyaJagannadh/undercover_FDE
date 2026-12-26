@@ -337,6 +337,7 @@ def list_claims(conn: Conn) -> list[dict[str, Any]]:
     queue = rows(
         conn,
         "SELECT c.record, c.status, d.decision, d.payout, d.paid_amount, d.reason,"
+        " d.payment_refused,"
         " d.decided_at, COALESCE(c.started_at,"
         " (SELECT MIN(at) FROM steps s WHERE s.claim_id = c.claim_id)) AS started_at"
         " FROM claims c LEFT JOIN decisions d ON d.claim_id = c.claim_id"
@@ -357,6 +358,7 @@ def list_claims(conn: Conn) -> list[dict[str, Any]]:
                 "payout": row["payout"],
                 "paid_amount": row["paid_amount"],
                 "reason": row["reason"],
+                "payment_refused": row["payment_refused"],
                 "started_at": row["started_at"],
                 "decided_at": row["decided_at"],
             }
@@ -1122,6 +1124,41 @@ def pay_claim(claim_id: str, payment: Payment, conn: Conn) -> dict[str, Any]:
     )
     set_status(conn, claim_id, "decided")
     return get_claim(claim_id, conn)
+
+
+class RefusedPayment(BaseModel):
+    reason: str = Field(description="Why the Gateway refused the payment")
+
+
+@app.post(
+    "/api/claims/{claim_id}/payment-refused",
+    operation_id="hold_payment",
+    dependencies=AGENT,
+)
+def hold_payment(claim_id: str, refused: RefusedPayment, conn: Conn) -> dict[str, str]:
+    """Hold an approved claim the Gateway wouldn't pay for a handler's sign-off."""
+    status = status_of(conn, claim_id)
+    decision = decision_of(conn, claim_id)
+    if status == "waiting_for_signoff" and decision and decision["payment_refused"]:
+        return {"status": status}
+    # An approval within the limit is decided as it is recorded, before it's paid.
+    unpaid = (
+        decision is not None
+        and decision["decision"] == "approve"
+        and decision["paid_amount"] is None
+    )
+    if status not in ("in_progress", "decided") or not unpaid:
+        raise HTTPException(
+            409, f"{claim_id} is not an approved claim waiting to be paid"
+        )
+    run_sql(
+        conn,
+        "UPDATE decisions SET payment_refused = :reason WHERE claim_id = :id",
+        reason=refused.reason,
+        id=claim_id,
+    )
+    set_status(conn, claim_id, "waiting_for_signoff")
+    return {"status": "waiting_for_signoff"}
 
 
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")

@@ -1,5 +1,5 @@
 """The improver's own client for the backend: its view of the results and its
-round's records. The claim agent's client in agent/main.py has no way to these, so
+round's records. The claim agent's client in agent/api.py has no way to these, so
 the claim agent never reaches the scores or the handlers' decisions."""
 
 import os
@@ -16,7 +16,7 @@ class Refused(Exception):
 
 def backend() -> httpx.Client:
     """A client for the UnderCover backend."""
-    return httpx.Client(base_url=BACKEND_URL, timeout=30)
+    return httpx.Client(base_url=os.getenv("UNDERCOVER_API") or BACKEND_URL, timeout=30)
 
 
 def call(method: str, path: str, body: dict[str, Any] | None = None) -> Any:

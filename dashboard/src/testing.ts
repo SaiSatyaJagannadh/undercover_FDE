@@ -12,6 +12,7 @@ export const summary: ClaimSummary = {
   payout: 420,
   paid_amount: 420,
   reason: "Delay of 14 hours, covered under section 3.",
+  payment_refused: null,
   started_at: "2026-12-09T03:15:10+00:00",
   decided_at: "2026-12-09T03:16:22+00:00",
 };
@@ -94,6 +95,7 @@ export const decision: Decision = {
   signed_off_at: null,
   paid_amount: 420,
   paid_at: "2026-12-03T10:00:00+00:00",
+  payment_refused: null,
 };
 
 export const claim: Claim = {

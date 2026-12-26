@@ -1,0 +1,33 @@
+"""The agent's calls to the app over HTTP with its API key: everything that isn't
+one of the model's tools or the payment, on either route."""
+
+import os
+from typing import Any
+
+import httpx
+
+BACKEND_URL = "http://localhost:8000"
+
+
+def backend() -> httpx.Client:
+    """A client for the app: UNDERCOVER_API, such as the app on Lambda, or the
+    laptop's. Read as each request is sent, since the command line loads .env late."""
+    return httpx.Client(base_url=os.getenv("UNDERCOVER_API") or BACKEND_URL, timeout=30)
+
+
+def key() -> dict[str, str]:
+    """The agent's API key, read as each request is sent."""
+    return {"X-API-Key": os.getenv("UNDERCOVER_API_KEY", "")}
+
+
+def call(method: str, path: str, body: dict[str, Any] | None = None) -> str:
+    """Call the app and return its reply; a refusal goes back to the model."""
+    with backend() as client:
+        response = client.request(method, path, json=body, headers=key())
+    if response.is_success:
+        return response.text
+    return f"Refused ({response.status_code}): {response.text}"
+
+
+def record_step(claim_id: str, text: str) -> None:
+    call("POST", f"/api/claims/{claim_id}/steps", {"text": text})

@@ -78,6 +78,8 @@ Table(
     Column("paid_at", Text),
     # The approval limit when the decision was recorded.
     Column("approval_limit", Double),
+    # Why the Gateway refused the agent's payment, which then waits for a sign-off.
+    Column("payment_refused", Text),
 )
 Table(
     "steps",
@@ -255,6 +257,7 @@ ADDED_COLUMNS = [
     ("claims", "evaluation_id INTEGER"),
     ("handlers", "email TEXT"),
     ("decisions", "approval_limit DOUBLE PRECISION"),
+    ("decisions", "payment_refused TEXT"),
     ("agent_runs", "version INTEGER"),
     ("agent_runs", "round_id INTEGER"),
     ("agent_runs", "cut_short INTEGER DEFAULT 0"),

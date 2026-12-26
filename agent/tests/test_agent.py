@@ -5,10 +5,12 @@ from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
 from sqlalchemy import text
 
 from agent import __main__ as cli
-from agent import main
+from agent import api as http
+from agent import main, tools
 from agent.tests.conftest import BrokenModel, StoppedModel, script, stub, tool_call
 from backend import db
 from signins import as_handler
@@ -25,7 +27,7 @@ def test_a_claim_is_decided_and_paid(api):
     assert worked["decision"]["paid_amount"] == 420.0
     steps = [step["text"] for step in worked["steps"]]
     assert steps[0] == "Security check: nothing found. Nothing unusual."
-    assert steps[1] == "get_claim(claim_id=CLM-1001)"
+    assert steps[1] == "get_claim()"
     assert "Read the claims manual, section 7" in steps
     assert steps[-2:] == ["CLM-1001: approve $420.0.", "Paid $420.00"]
     assert worked["decision"]["paid_at"]
@@ -45,9 +47,9 @@ def test_a_resume_after_a_sign_off_ends_the_claim_without_paying(api, monkeypatc
     api.post("/api/claims/CLM-1001/sign-off", headers=as_handler())
     assert claim(api)["status"] == "decided"
     paths = []
-    sent = main.call
+    sent = http.call
     monkeypatch.setattr(
-        main,
+        http,
         "call",
         lambda method, path, body=None: paths.append(path) or sent(method, path, body),
     )
@@ -74,7 +76,7 @@ def test_a_claim_stopped_partway_carries_on(api):
     worked = claim(api)
     assert worked["attempts"] == 1
     steps = [step["text"] for step in worked["steps"]]
-    assert steps.count("get_claim(claim_id=CLM-1001)") == 1
+    assert steps.count("get_claim()") == 1
     assert steps.count("list_documents()") == 1
     assert graph_state("CLM-1001-1").values["model_calls"] == len(replies)
 
@@ -128,17 +130,15 @@ def test_a_second_failure_leaves_it_for_a_handler(api):
 
 
 def test_a_refusal_goes_back_to_the_model(api):
-    refused = main.record_decision.invoke(
-        {
-            "claim_id": "CLM-1001",
-            "decision": "approve",
-            "payout": 1,
-            "reason": "x",
-            "policy_section": "3",
-        }
+    known = RunnableConfig(configurable={"claim_id": "CLM-1001"})
+    refused = tools.record_decision.invoke(
+        {"decision": "approve", "payout": 1, "reason": "x", "policy_section": "3"},
+        known,
     )
     assert refused.startswith("Refused (409)")
-    reply = main.read_section.invoke({"document": "claims_manual", "number": 10})
+    reply = tools.read_section.invoke(
+        {"document": "claims_manual", "number": 10}, known
+    )
     assert "Meals without receipts" in reply
 
 
@@ -176,9 +176,8 @@ def test_the_agent_never_sees_the_evals():
 
 
 def test_the_payout_tool_works_out_the_payout(api):
-    reply = main.calculate_payout.invoke(
+    reply = tools.calculate_payout.invoke(
         {
-            "policy_id": "POL-2007",
             "benefit": "baggage",
             "lines": [
                 {
@@ -191,7 +190,8 @@ def test_the_payout_tool_works_out_the_payout(api):
                 }
             ],
             "paid_by_others": 0,
-        }
+        },
+        RunnableConfig(configurable={"claim_id": "CLM-1007", "policy_id": "POL-2007"}),
     )
     assert '"payout":50.0' in reply
     replies = script(payout=50.0)
@@ -203,7 +203,7 @@ def test_the_payout_tool_works_out_the_payout(api):
 
 
 PAYOUT_ARGS = (
-    '{"policy_id": "POL-2007", "benefit": "baggage", "paid_by_others": 0, "lines":'
+    '{"benefit": "baggage", "paid_by_others": 0, "lines":'
     ' [{"description": "Suitcase", "amount": 239.99, "quantity": 1, "kind": "item",'
     ' "nights": 0, "hours": 0}]}'
 )

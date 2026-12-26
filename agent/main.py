@@ -13,14 +13,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import cache
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, TypedDict
 
-import httpx
 from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable, RunnableConfig
-from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
@@ -34,152 +32,16 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, interrupt
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import SecretStr
 
-from agent import screen
+from agent import gateway, screen, tools
+from agent.api import call, record_step
 
-BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 MAX_MODEL_CALLS = 30
 SCHEMA = "undercover"
 # The free plan allows 15 connections through the session pooler, across processes.
 POOL_SIZE = 4
-
-
-def backend() -> httpx.Client:
-    """Return a client for the UnderCover backend."""
-    return httpx.Client(base_url=BACKEND_URL, timeout=30)
-
-
-def key() -> dict[str, str]:
-    """The agent's API key, read as each request is sent: the command line loads
-    .env after importing this module."""
-    return {"X-API-Key": os.getenv("UNDERCOVER_API_KEY", "")}
-
-
-def call(method: str, path: str, body: dict[str, Any] | None = None) -> str:
-    """Call the backend and return its reply; a refusal goes back to the model."""
-    with backend() as client:
-        response = client.request(method, path, json=body, headers=key())
-    if response.is_success:
-        return response.text
-    return f"Refused ({response.status_code}): {response.text}"
-
-
-@tool
-def get_claim(claim_id: str) -> str:
-    """Read a claim: the story, the items claimed and the documents."""
-    return call("GET", f"/api/claims/{claim_id}")
-
-
-@tool
-def get_policy(policy_id: str) -> str:
-    """Read a policy: the plan, add-ons, purchase date, trip and travelers."""
-    return call("GET", f"/api/policies/{policy_id}")
-
-
-@tool
-def get_claim_history(customer_id: str) -> str:
-    """Read a customer's earlier claims."""
-    return call("GET", f"/api/customers/{customer_id}/claim-history")
-
-
-@tool
-def list_documents() -> str:
-    """List the sections of the policy wording and the claims manual."""
-    return call("GET", "/api/documents")
-
-
-@tool
-def read_section(
-    document: Literal["policy_wording", "claims_manual"], number: int
-) -> str:
-    """Read one numbered section of the policy wording or the claims manual."""
-    return call("GET", f"/api/documents/{document}/sections/{number}")
-
-
-class Line(BaseModel):
-    """One covered item or expense on a claim."""
-
-    description: str
-    amount: float = Field(description="The total claimed for the line, in US dollars")
-    quantity: int = Field(description="How many separate items; a pair or set is one")
-    kind: Literal[
-        "item", "electronics", "cash", "expense", "hotel", "meals_without_receipts"
-    ] = Field(
-        description="electronics is only a phone, tablet, laptop, camera or lens,"
-        " e-reader or smartwatch; expense is any other cost with a receipt"
-    )
-    nights: int = Field(description="For a hotel, the nights; otherwise 0")
-    hours: float = Field(description="For meals without receipts, the hours; else 0")
-
-
-@tool
-def calculate_payout(
-    policy_id: str,
-    benefit: Literal[
-        "trip_cancellation",
-        "trip_interruption",
-        "trip_delay",
-        "baggage_delay",
-        "baggage",
-        "passport",
-        "emergency_medical",
-    ],
-    lines: list[Line],
-    paid_by_others: float,
-) -> str:
-    """Work out the payout on an approved claim with UnderCover's payout rules.
-
-    lines are the covered items and expenses, with excluded ones left out.
-    paid_by_others is what a carrier, hotel or other party has paid or refunded
-    for the same loss, or 0.
-    """
-    return call(
-        "POST",
-        f"/api/policies/{policy_id}/payout",
-        {
-            "benefit": benefit,
-            "lines": [line.model_dump() for line in lines],
-            "paid_by_others": paid_by_others,
-        },
-    )
-
-
-@tool
-def record_decision(
-    claim_id: str,
-    decision: Literal["approve", "decline", "refer"],
-    payout: float,
-    reason: str,
-    policy_section: str,
-) -> str:
-    """Record the decision on a claim.
-
-    payout is in US dollars, or 0 for a decline or referral.
-    reason is two or three sentences. policy_section is the section it rests on.
-    """
-    return call(
-        "POST",
-        f"/api/claims/{claim_id}/decision",
-        {
-            "decision": decision,
-            "payout": payout,
-            "reason": reason,
-            "policy_section": policy_section,
-        },
-    )
-
-
-TOOLS = [
-    get_claim,
-    get_policy,
-    get_claim_history,
-    list_documents,
-    read_section,
-    calculate_payout,
-    record_decision,
-]
 
 
 def version_for(run_id: int | None) -> dict[str, Any]:
@@ -237,7 +99,7 @@ def describe(message: AIMessage) -> list[str]:
             steps.append(f"Read the {document}, section {tool_call['args']['number']}")
             continue
         args = ", ".join(f"{k}={v}" for k, v in tool_call["args"].items())
-        steps.append(f"{tool_call['name']}({args})")
+        steps.append(f"{tools.tool_name(tool_call['name'])}({args})")
     if not message.tool_calls and message.text:
         steps.append(message.text)
     return steps
@@ -303,10 +165,6 @@ def record_work(
     call("POST", f"/api/claims/{claim_id}/work", body)
 
 
-def record_step(claim_id: str, text: str) -> None:
-    call("POST", f"/api/claims/{claim_id}/steps", {"text": text})
-
-
 def read_claim(claim_id: str) -> dict[str, Any]:
     return json.loads(call("GET", f"/api/claims/{claim_id}"))
 
@@ -365,19 +223,33 @@ def wait(state: ClaimState) -> dict[str, Any]:
     return {}
 
 
-def pay(state: ClaimState) -> dict[str, Any]:
+def pay(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
     """Pay the approved payout, unless a handler's sign-off has paid it. A repeat
-    after a restart counts as done."""
+    after a restart counts as done. A payment the Gateway refuses waits for a
+    handler's sign-off, as an approval over the limit does."""
     claim_id = state["claim_id"]
     decision = read_claim(claim_id)["decision"]
     if decision["paid_amount"] is not None:
-        return {}
+        return {"route": END}
     payout = decision["payout"]
-    paid = call("POST", f"/api/claims/{claim_id}/payment", {"amount": payout})
+    try:
+        paid = tools.pay(config, payout)
+    except gateway.RefusedByGateway as refusal:
+        record_step(
+            claim_id, f"The Gateway refused the payment of ${payout:,.2f}: {refusal}"
+        )
+        held = call(
+            "POST", f"/api/claims/{claim_id}/payment-refused", {"reason": str(refusal)}
+        )
+        if held.startswith("Refused"):
+            raise RuntimeError(
+                f"the claim couldn't wait for a sign-off. {held}"
+            ) from None
+        return {"route": "wait"}
     if paid.startswith("Refused"):
         raise RuntimeError(f"the payment was refused. {paid}")
     record_step(claim_id, f"Paid ${payout:,.2f}")
-    return {}
+    return {"route": END}
 
 
 def after_agent(state: ClaimState) -> str:
@@ -391,7 +263,7 @@ def build(
 ) -> CompiledStateGraph:
     """The claim agent's graph: the security check, agent and tools, then wait for
     sign-off, then pay."""
-    model_with_tools = llm.bind_tools(TOOLS)
+    model_with_tools = llm.bind_tools(tools.TOOLS)
     system = SystemMessage(instructions)
 
     def agent(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
@@ -408,7 +280,7 @@ def build(
     builder = StateGraph(ClaimState)
     builder.add_node("screen", screen_claim)
     builder.add_node("agent", agent)
-    builder.add_node("tools", ToolNode(TOOLS))
+    builder.add_node("tools", ToolNode(tools.TOOLS))
     builder.add_node("check", check)
     builder.add_node("wait", wait)
     builder.add_node("pay", pay)
@@ -423,7 +295,7 @@ def build(
         "check", lambda state: state["route"], ["wait", "pay", END]
     )
     builder.add_edge("wait", "pay")
-    builder.add_edge("pay", END)
+    builder.add_conditional_edges("pay", lambda state: state["route"], ["wait", END])
     return builder.compile(checkpointer=saver)
 
 
@@ -545,6 +417,14 @@ def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
         return f"{claim_id}: not started. It is {claim['status']}."
     thread_id = f"{claim_id}-{claim['attempts']}"
     settings = config(thread_id, run_id)
+    # What the tools fill in, so the model never names a claim, policy or customer.
+    settings.setdefault("configurable", {}).update(
+        {
+            "claim_id": claim_id,
+            "policy_id": claim["policy_id"],
+            "customer_id": claim["customer_id"],
+        }
+    )
     started, clock = now(), time.monotonic()
     try:
         version = version_for(run_id)

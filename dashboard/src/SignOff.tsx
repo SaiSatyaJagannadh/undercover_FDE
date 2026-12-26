@@ -5,8 +5,14 @@ import { useHandler } from "./handler";
 export function SignOff({
   claimId,
   payout,
+  refused,
   onSignedOff,
-}: Readonly<{ claimId: string; payout: number; onSignedOff: () => void }>) {
+}: Readonly<{
+  claimId: string;
+  payout: number;
+  refused: string | null;
+  onSignedOff: () => void;
+}>) {
   const handler = useHandler();
   const [refusal, setRefusal] = useState<string | null>(null);
 
@@ -19,10 +25,19 @@ export function SignOff({
   return (
     <section className="panel">
       <h3>Waiting for sign-off</h3>
-      <p>
-        The agent approved <span className="mono">{money(payout)}</span>, which
-        is over the approval limit. The payment waits for a handler to sign off.
-      </p>
+      {refused ? (
+        <p>
+          The agent approved <span className="mono">{money(payout)}</span>, but
+          the Gateway refused the payment: {refused}. The payment waits for a
+          handler to sign off.
+        </p>
+      ) : (
+        <p>
+          The agent approved <span className="mono">{money(payout)}</span>,
+          which is over the approval limit. The payment waits for a handler to
+          sign off.
+        </p>
+      )}
       {handler?.can_approve_over_limit === false ? (
         <p className="notice">
           You can't sign off this payout: only a handler who can sign off

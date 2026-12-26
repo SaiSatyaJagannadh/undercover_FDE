@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
+from agent import api as http
 from agent import main, screen
 from backend.main import app
 from signins import AGENT, as_handler
@@ -46,13 +47,12 @@ def tool_call(name, args, call_id="1"):
 def script(claim_id="CLM-1001", payout=420.0, decision="approve"):
     """The replies of a model that reads a claim and decides it."""
     return [
-        tool_call("get_claim", {"claim_id": claim_id}),
+        tool_call("get_claim", {}),
         tool_call("list_documents", {}),
         tool_call("read_section", {"document": "claims_manual", "number": 7}),
         tool_call(
             "record_decision",
             {
-                "claim_id": claim_id,
                 "decision": decision,
                 "payout": payout,
                 "reason": "Covered under trip delay.",
@@ -102,7 +102,7 @@ def api(monkeypatch):
     saver = InMemorySaver()
     monkeypatch.setattr(main, "checkpointer", lambda: saver)
     with TestClient(app, headers={**as_handler(), **AGENT}) as client:
-        monkeypatch.setattr(main, "backend", lambda: TestClient(app))
+        monkeypatch.setattr(http, "backend", lambda: TestClient(app))
         yield client
 
 

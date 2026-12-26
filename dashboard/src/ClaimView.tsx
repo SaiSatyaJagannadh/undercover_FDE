@@ -89,6 +89,7 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
           <SignOff
             claimId={claim.claim_id}
             payout={claim.decision.payout}
+            refused={claim.decision.payment_refused}
             onSignedOff={() => {
               setRefresh((count) => count + 1);
             }}

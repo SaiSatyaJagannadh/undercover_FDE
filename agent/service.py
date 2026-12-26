@@ -17,7 +17,7 @@ import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from agent import dispatcher, improver, main
+from agent import api, dispatcher, improver, main
 
 # Held while a dispatch, an evaluation or a stretch of the improver's work runs, so
 # only one runs at a time. A round's evaluations are part of its own work.
@@ -55,7 +55,7 @@ def stop_left_running() -> None:
     backend is up."""
     for _ in range(60):
         try:
-            main.call("POST", "/api/runs/stop")
+            api.call("POST", "/api/runs/stop")
             break
         except httpx.HTTPError:
             time.sleep(1)

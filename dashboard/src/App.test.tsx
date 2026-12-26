@@ -137,6 +137,25 @@ it("tells a handler who can't sign off over the limit why", async () => {
   ).toBeNull();
 });
 
+it("says when the Gateway refused the payment", async () => {
+  const held: Claim = {
+    ...waiting,
+    decision: {
+      ...decision,
+      paid_amount: null,
+      paid_at: null,
+      payment_refused: "Tool Execution Denied",
+    },
+  };
+  stubApi({ "/api/claims/CLM-1001": held, "/api/me": dana });
+  window.location.hash = "#/claims/CLM-1001";
+  render(<App />);
+  expect(
+    await screen.findByText(/the Gateway refused the payment: Tool Execution/),
+  ).toBeDefined();
+  expect(screen.queryByText(/over the approval limit/)).toBeNull();
+});
+
 it("shows who is signed in and signs out", async () => {
   stubApi({
     "/api/claims": [],

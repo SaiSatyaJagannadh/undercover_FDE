@@ -74,6 +74,7 @@ export function Approvals({ claims }: Readonly<{ claims: ClaimSummary[] }>) {
             <SignOff
               claimId={open.claim_id}
               payout={open.payout ?? 0}
+              refused={open.payment_refused}
               onSignedOff={() => {
                 setOpen(null);
               }}

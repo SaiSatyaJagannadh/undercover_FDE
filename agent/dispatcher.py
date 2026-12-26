@@ -15,7 +15,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import RetryPolicy, Send
 
-from agent import main
+from agent import api, main
 
 # Rate limits and timeouts wait and carry on; ChatOpenAI has already retried.
 RETRY = RetryPolicy(
@@ -42,7 +42,7 @@ class Task(TypedDict):
 
 def list_claims(state: Dispatch) -> dict[str, Any]:
     """The run's claims, leaving out any this process is already working."""
-    run = json.loads(main.call("GET", f"/api/runs/{state['run_id']}"))
+    run = json.loads(api.call("GET", f"/api/runs/{state['run_id']}"))
     ids = [claim["claim_id"] for claim in run["claims"]]
     return {"claims": [claim_id for claim_id in ids if not main.is_working(claim_id)]}
 
@@ -60,7 +60,7 @@ def work_claim(state: Task) -> dict[str, Any]:
 
     Once a handler stops the run, no new claim starts.
     """
-    run = json.loads(main.call("GET", f"/api/runs/{state['run_id']}"))
+    run = json.loads(api.call("GET", f"/api/runs/{state['run_id']}"))
     if run["status"] != "running":
         return {"results": [f"{state['claim_id']}: not started, the run stopped."]}
     line = main.work_claim(state["claim_id"], state["run_id"])
@@ -112,16 +112,16 @@ def settings(n: int, version: dict[str, Any]) -> dict[str, Any]:
 
 
 def current() -> dict[str, Any]:
-    return json.loads(main.call("GET", "/api/versions/current"))
+    return json.loads(api.call("GET", "/api/versions/current"))
 
 
 def dispatch(n: int, claims: int = 25) -> int:
     """Dispatch the first claims in progress or waiting, oldest first, n at once;
     returns the run."""
     body = {**settings(n, current()), "claims": claims}
-    run = json.loads(main.call("POST", "/api/runs/dispatches", body))
+    run = json.loads(api.call("POST", "/api/runs/dispatches", body))
     work(run["run_id"], n)
-    main.call("POST", f"/api/runs/{run['run_id']}/finish")
+    api.call("POST", f"/api/runs/{run['run_id']}/finish")
     return run["run_id"]
 
 
@@ -144,12 +144,12 @@ def evaluate(
         "tiny": tiny,
         "round_id": round_id,
     }
-    created = main.call("POST", "/api/runs/evaluations", body)
+    created = api.call("POST", "/api/runs/evaluations", body)
     if created.startswith("Refused"):
         return created
     run = json.loads(created)
     work(run["run_id"], n)
     for claim in run["claims"]:
         main.forget(claim["claim_id"])
-    main.call("POST", f"/api/runs/{run['run_id']}/finish")
+    api.call("POST", f"/api/runs/{run['run_id']}/finish")
     return run["run_id"]

@@ -90,7 +90,7 @@ def test_a_rate_limit_carries_on_as_the_same_attempt(quick, monkeypatch):
     assert worked["status"] == "decided"
     assert worked["attempts"] == 1
     steps = [step["text"] for step in worked["steps"]]
-    assert steps.count("get_claim(claim_id=CLM-1001)") == 1
+    assert steps.count("get_claim()") == 1
     assert steps.count("Paid $420.00") == 1
     assert RateLimitedOnce.calls["CLM-1001"] == 2  # refused once, then answered
 

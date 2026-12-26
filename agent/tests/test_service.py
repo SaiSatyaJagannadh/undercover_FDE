@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from sqlalchemy import text
 
+from agent import api as http
 from agent import improver, improver_api, main, service
 from agent.tests.conftest import ClaimModel, script, stub, tool_call
 from agent.tests.test_dispatcher import only
@@ -102,7 +103,7 @@ def test_a_round_starts_in_the_background_and_waits_for_a_handler(api, monkeypat
 
 
 def test_a_round_started_during_a_slow_startup_isnt_stopped(api, monkeypatch):
-    call = main.call
+    call = http.call
 
     def slow_to_stop(method, path, *args, **kwargs):
         if path == "/api/runs/stop":
@@ -113,7 +114,7 @@ def test_a_round_started_during_a_slow_startup_isnt_stopped(api, monkeypatch):
         body = {"thread_id": "round-early", "started_by": handler_id}
         api.post("/api/runs/rounds", json=body)
 
-    monkeypatch.setattr(main, "call", slow_to_stop)
+    monkeypatch.setattr(http, "call", slow_to_stop)
     monkeypatch.setattr(improver, "start", start)
     with TestClient(service.app) as agent:
         agent.post("/rounds", json={"handler_id": "HND-01"})
