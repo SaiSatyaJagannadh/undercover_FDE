@@ -31,7 +31,7 @@ Approved by the student, who asked for it to be built in the same message. Each 
 - Each test suite gets one shared helper that records a matching calculation before an approval.
 
 - [x] Tests: each refusal on any claim, a calculation from an earlier attempt, a complete approval with its calculation, a decline, the security check's referral, the maker and the manual's version on the record (`backend/tests/test_records.py`, `agent/tests/test_screen.py`, `agent/tests/test_agent.py`); one shared helper per suite records a matching calculation (`signins.py`, `e2e/fixtures.ts`, `agent/tests/conftest.py`)
-- [ ] Live: after one seed, `uv run -m agent CLM-1001` records a complete decision. Folded into the final live runs, after the one seed: the live database still holds the old instructions until then
+- [x] Live, after the one seed: CLM-1005 and CLM-1006 each got a complete record, with the maker, manual version 2026.2 and the calculation's lines. On both, the free model first recorded an approval without a calculation, was refused under section 14, then worked out the payout and recorded it again
 
 ## Phase 4: memory
 - `langgraph-checkpoint-aws` joins the dependencies. A `remember` node saves the claim and the decision as two events, never for the security check's referrals or an evaluation's copies.
@@ -39,7 +39,7 @@ Approved by the student, who asked for it to be built in the same message. Each 
 - The instructions (`claim.md`) and the improver's tool sentence are updated.
 
 - [x] Tests with a stand-in store: the two events after a decision, without the story or documents; nothing for a referral by the check or an evaluation's copy; a search kept to the customer that leaves out the claim's own summary; no memory tool when memory is off; AgentCore out of reach (`agent/tests/test_memory.py`)
-- [ ] Live: with no `UNDERCOVER_MEMORY_ID`, the agent works as before with no memory tool. Folded into the final CLM-1005 run; `.env` has no `UNDERCOVER_MEMORY_ID`
+- [x] Live: with no `UNDERCOVER_MEMORY_ID`, CLM-1005 and CLM-1006 were worked with no memory tool and no memory steps
 
 ## Phase 5: every step on the claim page
 - Steps get a `kind` (step, tool, lookup, memory, refusal) and a JSON `detail`. A lookup records its file and that file's source.
@@ -53,4 +53,4 @@ Approved by the student, who asked for it to be built in the same message. Each 
 
 On the default model, the direct route and memory off: `uv run -m agent CLM-1005`, then CLM-1006, then a dispatch at N=25 and a tiny evaluation. Dana checks CLM-1005's and CLM-1006's pages through the Playwright MCP. Report the spend.
 
-- [ ] The live runs and the claim pages, with the spend
+- [ ] The live runs and the claim pages, with the spend. Done on `openrouter/free`, as the OpenRouter account has no credit: after one `npm run seed`, `uv run -m agent CLM-1005` approved $243 and CLM-1006 approved $425, both paid, spending $0. Dana's claim pages (signed in by a Playwright script that reads the password from `.env`, kept out of the MCP's transcript) show the tool calls, the lookups with their sources, the section 14 refusal standing out, Context used by file (CLM-1006: `reference_data.yaml`, `policy_wording.md`, `claims_manual.md`) and the decision with its calculation. Still to run with credit on the default model: the dispatch at N=25 and the tiny evaluation, which are over the free model's 50 requests a day
