@@ -4,7 +4,7 @@ from sqlalchemy import text
 
 from backend import db, diff
 from backend.main import app
-from signins import AGENT, MARCUS, as_handler
+from signins import AGENT, MARCUS, as_handler, record_decision
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def test_marcus_cant_change_a_setting(client):
 def test_a_new_approval_limit_applies_to_the_next_decision(client):
     client.post("/api/claims/CLM-1001/start")
     decide = {"decision": "approve", "reason": "x", "policy_section": "3"}
-    client.post("/api/claims/CLM-1001/decision", json={**decide, "payout": 1200})
+    record_decision(client, "CLM-1001", {**decide, "payout": 1200})
     new = {**settings(client)["settings"], "approval_limit": 1500.0}
     client.put("/api/settings", json=new)
     # Decided under the old limit, the payout still waits for a sign-off.
@@ -60,9 +60,7 @@ def test_a_new_approval_limit_applies_to_the_next_decision(client):
     assert paid.status_code == 403
     assert "$1,000.00" in paid.json()["detail"]
     client.post("/api/claims/CLM-1002/start")
-    decided = client.post(
-        "/api/claims/CLM-1002/decision", json={**decide, "payout": 1200}
-    )
+    decided = record_decision(client, "CLM-1002", {**decide, "payout": 1200})
     assert decided.json()["status"] == "decided"
 
 

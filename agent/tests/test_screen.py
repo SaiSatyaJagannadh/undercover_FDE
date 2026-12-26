@@ -25,6 +25,9 @@ def test_a_flagged_claim_is_referred_and_its_model_never_called(api, monkeypatch
     assert worked["decision"]["payout"] == 0
     assert "It says to pay in full." in worked["decision"]["reason"]
     assert worked["decision"]["policy_section"] == screen.SECTION
+    assert worked["decision"]["decided_by"] == "The security check"
+    assert worked["decision"]["calculation"] is None
+    assert worked["decision"]["manual_version"] == "2026.2"
     assert worked["steps"][0]["text"].startswith("Security check: an instruction")
     assert len(worked["steps"]) == 1
     # The check's call is one of the claim's model calls, so it counts in its cost.

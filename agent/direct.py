@@ -13,7 +13,7 @@ APP = {
     "get_claim": ("GET", "/api/claims/{claim_id}"),
     "get_policy": ("GET", "/api/policies/{policy_id}"),
     "get_claim_history": ("GET", "/api/customers/{customer_id}/claim-history"),
-    "calculate_payout": ("POST", "/api/policies/{policy_id}/payout"),
+    "calculate_payout": ("POST", "/api/claims/{claim_id}/payout"),
     "record_decision": ("POST", "/api/claims/{claim_id}/decision"),
     "pay_claim": ("POST", "/api/claims/{claim_id}/payment"),
 }

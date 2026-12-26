@@ -30,8 +30,8 @@ Approved by the student, who asked for it to be built in the same message. Each 
 - The record stores the calculation, the maker and the manual's version. `policy_section` keeps its name, and I'll fix the lab's `section=` cell to match.
 - Each test suite gets one shared helper that records a matching calculation before an approval.
 
-- [ ] Tests: each refusal, a complete approval with its calculation, a decline, the security check's referral, the maker and the manual's version on the record
-- [ ] Live: after one seed, `uv run -m agent CLM-1001` records a complete decision
+- [x] Tests: each refusal on any claim, a calculation from an earlier attempt, a complete approval with its calculation, a decline, the security check's referral, the maker and the manual's version on the record (`backend/tests/test_records.py`, `agent/tests/test_screen.py`, `agent/tests/test_agent.py`); one shared helper per suite records a matching calculation (`signins.py`, `e2e/fixtures.ts`, `agent/tests/conftest.py`)
+- [ ] Live: after one seed, `uv run -m agent CLM-1001` records a complete decision. Folded into the final live runs, after the one seed: the live database still holds the old instructions until then
 
 ## Phase 4: memory
 - `langgraph-checkpoint-aws` joins the dependencies. A `remember` node saves the claim and the decision as two events, never for the security check's referrals or an evaluation's copies.

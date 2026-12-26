@@ -46,12 +46,36 @@ def tool_call(name, args, call_id="1"):
     )
 
 
+def deductible(claim_id):
+    """The deductible of the plan a claim is under, from the app and the plans."""
+    app_client = TestClient(app, headers=AGENT)
+    policy_id = app_client.get(f"/api/claims/{claim_id}").json()["policy_id"]
+    plan = app_client.get(f"/api/policies/{policy_id}").json()["plan"]
+    return server.get_plan(plan)["plan"]["deductible"]
+
+
+def working_out(claim_id, payout):
+    """The model working out a payout, as the tests' shared recipe does: one expense
+    under emergency medical for the payout plus the plan's deductible."""
+    line = {"description": "Treatment", "quantity": 1, "kind": "expense"}
+    amount = payout + deductible(claim_id)
+    args = {
+        "benefit": "emergency_medical",
+        "lines": [{**line, "amount": amount, "nights": 0, "hours": 0}],
+        "paid_by_others": 0,
+    }
+    return tool_call("calculate_payout", args)
+
+
 def script(claim_id="CLM-1001", payout=420.0, decision="approve"):
-    """The replies of a model that reads a claim and decides it."""
+    """The replies of a model that reads a claim and decides it, working out the
+    payout of an approval first."""
+    working = [working_out(claim_id, payout)] if decision == "approve" else []
     return [
         tool_call("get_claim", {}),
         tool_call("search_documents", {"query": "delay"}),
         tool_call("read_section", {"document": "claims_manual", "number": 7}),
+        *working,
         tool_call(
             "record_decision",
             {

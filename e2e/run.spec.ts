@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, recordDecision, test } from "./fixtures";
 import { E2E_AGENT, E2E_BACKEND } from "../playwright.config";
 
 test("starting a dispatch reaches the agent's service with N and its claims", async ({
@@ -40,13 +40,11 @@ test("the queue page shows the latest dispatch and its summary", async ({
   await page.goto("/");
   await expect(page.getByText("The latest dispatch")).toBeVisible();
   await expect(page.getByText(/Working: 0 of \d+ claims done/)).toBeVisible();
-  await request.post(`${E2E_BACKEND}/api/claims/${first}/decision`, {
-    data: {
-      decision: "decline",
-      payout: 0,
-      reason: "Not covered.",
-      policy_section: "9",
-    },
+  await recordDecision(request, `${E2E_BACKEND}/api/claims/${first}`, {
+    decision: "decline",
+    payout: 0,
+    reason: "Not covered.",
+    policy_section: "9",
   });
   await request.post(`${E2E_BACKEND}/api/runs/${String(run_id)}/finish`);
   await expect(

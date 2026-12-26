@@ -23,8 +23,10 @@ def line(description, amount, kind="item", quantity=1):
 
 
 def payout(client, policy_id, benefit, lines, paid_by_others=0):
+    """The payout on the claim made under the policy: CLM-1007 is under POL-2007."""
+    claim_id = policy_id.replace("POL-2", "CLM-1")
     return client.post(
-        f"/api/policies/{policy_id}/payout",
+        f"/api/claims/{claim_id}/payout",
         json={"benefit": benefit, "lines": lines, "paid_by_others": paid_by_others},
     )
 

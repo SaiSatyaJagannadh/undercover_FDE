@@ -111,7 +111,7 @@ def calculate_payout(
         config,
         APP,
         "calculate_payout",
-        policy_id=known(config)["policy_id"],
+        claim_id=known(config)["claim_id"],
         benefit=benefit,
         lines=[line.model_dump() for line in lines],
         paid_by_others=paid_by_others,
@@ -140,6 +140,7 @@ def record_decision(
         payout=payout,
         reason=reason,
         policy_section=policy_section,
+        decided_by=known(config)["decided_by"],
     )
 
 

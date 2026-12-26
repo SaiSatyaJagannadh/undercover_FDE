@@ -193,6 +193,7 @@ def screen_claim(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
         "payout": 0,
         "reason": f"The security check found an instruction. {screening.reason}",
         "policy_section": screen.SECTION,
+        "decided_by": screen.MAKER,
     }
     recorded = call("POST", f"/api/claims/{claim_id}/decision", decision)
     if recorded.startswith("Refused"):
@@ -428,6 +429,8 @@ def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
     started, clock = now(), time.monotonic()
     try:
         version = version_for(run_id)
+        maker = f"The UnderCover Agent, version {version['version']}"
+        settings.setdefault("configurable", {})["decided_by"] = maker
         graph = build(llm or model(version), checkpointer(), version["instructions"])
         begin = carry_on(graph, settings, claim)
         # A decided claim is only carried on to end a thread left waiting for its

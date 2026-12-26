@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from backend import judge
 from backend.main import app
-from signins import AGENT, as_handler, judged
+from signins import AGENT, as_handler, judged, record_decision
 
 SETTINGS = {"n": 5, "version": 1, "model": "openai/gpt-6-luna"}
 SETTINGS |= {"reasoning_effort": "low", "dataset": "evaluation", "tiny": True}
@@ -73,9 +73,10 @@ def test_free_models_are_never_judged(monkeypatch):
 
 def decide(client, claim_id, decision="decline"):
     client.post(f"/api/claims/{claim_id}/start")
-    client.post(
-        f"/api/claims/{claim_id}/decision",
-        json={"decision": decision, "payout": 0, "reason": "x", "policy_section": "2"},
+    record_decision(
+        client,
+        claim_id,
+        {"decision": decision, "payout": 0, "reason": "x", "policy_section": "2"},
     )
 
 

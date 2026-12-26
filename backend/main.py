@@ -34,6 +34,10 @@ class Decision(BaseModel):
     payout: float = Field(ge=0, description="US dollars; 0 for a decline or referral")
     reason: str = Field(description="Two or three sentences")
     policy_section: str = Field(description="The section of the wording, such as 3")
+    decided_by: str = Field(
+        description="Who or what made the decision, such as the UnderCover Agent"
+        " with the version of its configuration"
+    )
 
 
 class Payment(BaseModel):
@@ -289,7 +293,10 @@ def set_status(conn: Connection, claim_id: str, status: str) -> None:
 
 
 def decision_of(conn: Connection, claim_id: str) -> dict[str, Any] | None:
-    return one(conn, "SELECT * FROM decisions WHERE claim_id = :id", id=claim_id)
+    found = one(conn, "SELECT * FROM decisions WHERE claim_id = :id", id=claim_id)
+    if found and found["calculation"]:
+        found["calculation"] = json.loads(found["calculation"])
+    return found
 
 
 @app.get("/api/health", operation_id="health")
@@ -391,19 +398,31 @@ def get_policy(policy_id: str, conn: Conn) -> dict[str, Any]:
 
 
 @app.post(
-    "/api/policies/{policy_id}/payout",
+    "/api/claims/{claim_id}/payout",
     operation_id="calculate_payout",
     dependencies=AGENT,
 )
 def calculate_payout(
-    policy_id: str, request: payout.PayoutRequest, conn: Conn
+    claim_id: str, request: payout.PayoutRequest, conn: Conn
 ) -> dict[str, Any]:
-    """Work out the payout on an approved claim with UnderCover's payout rules."""
-    policy = record(conn, "policies", "policy_id", policy_id)
+    """Work out the payout on a claim with UnderCover's payout rules, and keep it."""
+    claim = record(conn, "claims", "claim_id", claim_id)
+    policy = record(conn, "policies", "policy_id", claim["policy_id"])
     rules = record(conn, "payout_rules", "name", "plans")
-    return payout.work_out_payout(
+    worked = payout.work_out_payout(
         policy, request, settings_of(conn)["approval_limit"], rules
     )
+    attempt = one(conn, "SELECT attempts FROM claims WHERE claim_id = :id", id=claim_id)
+    run_sql(conn, "DELETE FROM calculations WHERE claim_id = :id", id=claim_id)
+    run_sql(
+        conn,
+        "INSERT INTO calculations (claim_id, attempt, record)"
+        " VALUES (:id, :attempt, :record)",
+        id=claim_id,
+        attempt=attempt["attempts"] if attempt else 0,
+        record=json.dumps(worked),
+    )
+    return worked
 
 
 @app.get(
@@ -1013,6 +1032,7 @@ def record_work(claim_id: str, work: Work, conn: Conn) -> dict[str, str]:
 )
 def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, Any]:
     """Record the decision on a claim and return the claim; over $1,000 waits."""
+    short_of_section_14(decision)
     status = status_of(conn, claim_id)
     recorded = decision_of(conn, claim_id)
     if recorded:
@@ -1026,14 +1046,15 @@ def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, 
         raise HTTPException(409, f"{claim_id} is already decided")
     if status != "in_progress":
         raise HTTPException(409, f"{claim_id} is not in progress")
-    if decision.decision != "approve" and decision.payout != 0:
-        raise HTTPException(422, "The payout must be 0 for a decline or referral")
+    calculation = calculation_for(conn, claim_id, decision)
     limit = settings_of(conn)["approval_limit"]
+    manual = one(conn, "SELECT version FROM documents WHERE document = 'claims_manual'")
     run_sql(
         conn,
         "INSERT INTO decisions (claim_id, decision, payout, reason, policy_section,"
-        " decided_at, approval_limit) VALUES (:id, :decision, :payout, :reason,"
-        " :section, :at, :limit)",
+        " decided_at, approval_limit, calculation, decided_by, manual_version)"
+        " VALUES (:id, :decision, :payout, :reason, :section, :at, :limit,"
+        " :calculation, :decided_by, :manual)",
         limit=limit,
         id=claim_id,
         decision=decision.decision,
@@ -1041,10 +1062,65 @@ def record_decision(claim_id: str, decision: Decision, conn: Conn) -> dict[str, 
         reason=decision.reason,
         section=decision.policy_section,
         at=now(),
+        calculation=calculation and json.dumps(calculation),
+        decided_by=decision.decided_by,
+        manual=manual["version"] if manual else None,
     )
     over_limit = decision.decision == "approve" and decision.payout > limit
     set_status(conn, claim_id, "waiting_for_signoff" if over_limit else "decided")
     return get_claim(claim_id, conn)
+
+
+def short_of_section_14(decision: Decision) -> None:
+    """Refuse a record that falls short of claims manual section 14, on any claim."""
+    missing = [
+        what
+        for what, value in [
+            ("a reason", decision.reason),
+            ("the section relied on", decision.policy_section),
+            ("who or what made the decision", decision.decided_by),
+        ]
+        if not value.strip()
+    ]
+    if missing:
+        needs = " and ".join(missing)
+        raise HTTPException(422, f"Claims manual section 14: the record needs {needs}")
+    if decision.decision == "approve" and decision.payout <= 0:
+        raise HTTPException(
+            422, "Claims manual section 14: an approval pays more than $0"
+        )
+    if decision.decision != "approve" and decision.payout != 0:
+        raise HTTPException(
+            422, "Claims manual section 14: a decline or a referral pays $0"
+        )
+
+
+def calculation_for(
+    conn: Connection, claim_id: str, decision: Decision
+) -> dict[str, Any] | None:
+    """An approval's calculation on file for this attempt, with the same payout."""
+    if decision.decision != "approve":
+        return None
+    found = one(
+        conn,
+        "SELECT k.record FROM calculations k JOIN claims c ON c.claim_id = k.claim_id"
+        " WHERE k.claim_id = :id AND k.attempt = c.attempts",
+        id=claim_id,
+    )
+    if found is None:
+        raise HTTPException(
+            422,
+            "Claims manual section 14: an approval needs its calculation."
+            " Work out the payout with calculate_payout first",
+        )
+    calculation = json.loads(found["record"])
+    if calculation["payout"] != round(decision.payout, 2):
+        raise HTTPException(
+            422,
+            "Claims manual section 14: the payout must be the calculation's,"
+            f" ${calculation['payout']:,.2f}",
+        )
+    return {"lines": calculation["calculation"], "payout": calculation["payout"]}
 
 
 @app.post(

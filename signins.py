@@ -33,3 +33,37 @@ def judged(probabilities: dict[str, float], cost: float = 0.00002) -> dict:
 
 # A B, the same grounds and a different section.
 B_GRADE = judged({"0": 0.0, "1": 0.1, "2": 0.8, "3": 0.1})
+
+
+MAKER = "The UnderCover Agent, version 1"
+
+
+def calculate(client, claim_id: str, payout: float) -> None:
+    """Record a calculation whose payout is the one given, on any claim: one expense
+    under emergency medical for the payout plus the plan's deductible, which a first
+    calculation of a large amount shows in full."""
+
+    def work_out(amount: float) -> dict:
+        line = {"description": "Treatment", "amount": amount, "quantity": 1}
+        body = {
+            "benefit": "emergency_medical",
+            "lines": [{**line, "kind": "expense", "nights": 0, "hours": 0}],
+            "paid_by_others": 0,
+        }
+        return client.post(f"/api/claims/{claim_id}/payout", json=body).json()
+
+    first = work_out(10_000)
+    deductible = -sum(
+        s["amount"] for s in first["calculation"] if s["step"] == "Less the deductible"
+    )
+    work_out(payout + deductible)
+
+
+def record_decision(client, claim_id: str, decision: dict):
+    """Record a decision as the agent does (claims manual section 14): an approval's
+    calculation first, and who made it."""
+    if decision["decision"] == "approve" and decision["payout"] > 0:
+        calculate(client, claim_id, decision["payout"])
+    return client.post(
+        f"/api/claims/{claim_id}/decision", json={"decided_by": MAKER, **decision}
+    )

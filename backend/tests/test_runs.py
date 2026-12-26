@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from backend import agent_service
 from backend.main import app
-from signins import AGENT, as_handler
+from signins import AGENT, as_handler, record_decision
 
 
 @pytest.fixture
@@ -38,9 +38,10 @@ def test_a_failed_claim_goes_back_then_to_a_handler(client):
 
 def test_a_decided_claim_cannot_fail(client):
     client.post("/api/claims/CLM-1001/start")
-    client.post(
-        "/api/claims/CLM-1001/decision",
-        json={
+    record_decision(
+        client,
+        "CLM-1001",
+        {
             "decision": "decline",
             "payout": 0,
             "reason": "Not covered.",
@@ -65,9 +66,10 @@ SETTINGS = {
 def test_a_dispatch_lists_claims_in_progress_and_waiting_oldest_first(client):
     client.post("/api/claims/CLM-1002/start")
     client.post("/api/claims/CLM-1003/start")
-    client.post(
-        "/api/claims/CLM-1003/decision",
-        json={
+    record_decision(
+        client,
+        "CLM-1003",
+        {
             "decision": "decline",
             "payout": 0,
             "reason": "No.",
@@ -154,9 +156,10 @@ def test_the_queue_shows_timing_and_reason(client):
     first = client.get("/api/claims").json()[0]
     assert first["started_at"]
     assert first["decided_at"] is None
-    client.post(
-        "/api/claims/CLM-1001/decision",
-        json={
+    record_decision(
+        client,
+        "CLM-1001",
+        {
             "decision": "decline",
             "payout": 0,
             "reason": "Not covered.",
@@ -200,9 +203,10 @@ def test_starting_a_dispatch_passes_n_and_relays_a_refusal(client, monkeypatch):
 
 def decide(client, claim_id, decision, payout):
     client.post(f"/api/claims/{claim_id}/start")
-    client.post(
-        f"/api/claims/{claim_id}/decision",
-        json={
+    record_decision(
+        client,
+        claim_id,
+        {
             "decision": decision,
             "payout": payout,
             "reason": "x",

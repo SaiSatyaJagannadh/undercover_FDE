@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, recordDecision, test } from "./fixtures";
 import { E2E_AGENT, E2E_BACKEND } from "../playwright.config";
 
 test("starting an evaluation reaches the agent's service with the set", async ({
@@ -39,13 +39,11 @@ test("the scoreboard shows an evaluation played out through the API", async ({
   // Decline every copy: the handlers declined one of the five.
   for (const { claim_id } of claims) {
     await request.post(`${E2E_BACKEND}/api/claims/${claim_id}/start`);
-    await request.post(`${E2E_BACKEND}/api/claims/${claim_id}/decision`, {
-      data: {
-        decision: "decline",
-        payout: 0,
-        reason: "Not covered.",
-        policy_section: "9",
-      },
+    await recordDecision(request, `${E2E_BACKEND}/api/claims/${claim_id}`, {
+      decision: "decline",
+      payout: 0,
+      reason: "Not covered.",
+      policy_section: "9",
     });
   }
   await request.post(`${E2E_BACKEND}/api/runs/${String(run_id)}/finish`);

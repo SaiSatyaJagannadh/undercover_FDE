@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 
 from backend import score
 from backend.main import app
-from signins import AGENT, as_handler
+from signins import AGENT, as_handler, record_decision
 
 HANDLERS = [
     {"claim_id": "CLM-1001", "decision": "approve", "payout": 420.0},
@@ -26,9 +26,10 @@ def test_score():
 def test_main_reads_the_database(capsys):
     with TestClient(app, headers={**as_handler(), **AGENT}) as client:
         client.post("/api/claims/CLM-1001/start")
-        client.post(
-            "/api/claims/CLM-1001/decision",
-            json={
+        record_decision(
+            client,
+            "CLM-1001",
+            {
                 "decision": "approve",
                 "payout": 1.0,
                 "reason": "x",

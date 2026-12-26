@@ -31,6 +31,8 @@ def test_a_claim_is_decided_and_paid(api):
     assert "Read the claims manual, section 7" in steps
     assert steps[-2:] == ["CLM-1001: approve $420.0.", "Paid $420.00"]
     assert worked["decision"]["paid_at"]
+    assert worked["decision"]["decided_by"] == "The UnderCover Agent, version 1"
+    assert worked["decision"]["calculation"]["payout"] == 420.0
 
 
 def test_payment_over_the_limit_waits_for_signoff(api):
@@ -130,7 +132,7 @@ def test_a_second_failure_leaves_it_for_a_handler(api):
 
 
 def test_a_refusal_goes_back_to_the_model(api):
-    known = RunnableConfig(configurable={"claim_id": "CLM-1001"})
+    known = RunnableConfig(configurable={"claim_id": "CLM-1001", "decided_by": "x"})
     refused = tools.record_decision.invoke(
         {"decision": "approve", "payout": 1, "reason": "x", "policy_section": "3"},
         known,

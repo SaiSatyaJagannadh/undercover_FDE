@@ -4,7 +4,7 @@ from sqlalchemy import text
 
 from backend import agent_service, db
 from backend.main import app
-from signins import AGENT, DANA, MARCUS, as_handler
+from signins import AGENT, DANA, MARCUS, as_handler, record_decision
 
 CLAIM = "/api/claims/CLM-1001"
 
@@ -17,9 +17,10 @@ def client():
 
 def decide(client, decision="approve", payout=420.0):
     client.post(f"{CLAIM}/start")
-    return client.post(
-        f"{CLAIM}/decision",
-        json={
+    return record_decision(
+        client,
+        CLAIM.removeprefix("/api/claims/"),
+        {
             "decision": decision,
             "payout": payout,
             "reason": "Covered.",

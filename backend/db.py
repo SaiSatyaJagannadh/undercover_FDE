@@ -83,6 +83,19 @@ Table(
     Column("approval_limit", Double),
     # Why the Gateway refused the agent's payment, which then waits for a sign-off.
     Column("payment_refused", Text),
+    # Claims manual section 14: an approval's calculation, as JSON, who or what
+    # made the decision, and the manual's version in force (section 13).
+    Column("calculation", Text),
+    Column("decided_by", Text),
+    Column("manual_version", Text),
+)
+# The latest payout calculation on each claim, for the attempt it was worked out in.
+Table(
+    "calculations",
+    metadata,
+    Column("claim_id", Text, primary_key=True),
+    Column("attempt", Integer),
+    Column("record", Text),
 )
 Table(
     "steps",
@@ -276,6 +289,9 @@ ADDED_COLUMNS = [
     ("handlers", "email TEXT"),
     ("decisions", "approval_limit DOUBLE PRECISION"),
     ("decisions", "payment_refused TEXT"),
+    ("decisions", "calculation TEXT"),
+    ("decisions", "decided_by TEXT"),
+    ("decisions", "manual_version TEXT"),
     ("agent_runs", "version INTEGER"),
     ("agent_runs", "round_id INTEGER"),
     ("agent_runs", "cut_short INTEGER DEFAULT 0"),

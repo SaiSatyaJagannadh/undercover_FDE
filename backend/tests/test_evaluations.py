@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from backend import agent_service, db
 from backend.main import app
-from signins import AGENT, as_handler
+from signins import AGENT, as_handler, record_decision
 
 SETTINGS = {
     "n": 5,
@@ -71,9 +71,10 @@ def test_nobody_can_sign_off_a_copy(client):
     run = evaluation(client, tiny=True)
     copy_id = run["claims"][0]["claim_id"]
     client.post(f"/api/claims/{copy_id}/start")
-    decided = client.post(
-        f"/api/claims/{copy_id}/decision",
-        json={
+    decided = record_decision(
+        client,
+        copy_id,
+        {
             "decision": "approve",
             "payout": 1500,
             "reason": "x",
@@ -138,9 +139,10 @@ def answer(client, copy_id, decision, payout, seconds):
         },
     )
     if decision:
-        client.post(
-            f"/api/claims/{copy_id}/decision",
-            json={
+        record_decision(
+            client,
+            copy_id,
+            {
                 "decision": decision,
                 "payout": payout,
                 "reason": "x",

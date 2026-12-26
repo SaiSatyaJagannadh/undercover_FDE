@@ -15,6 +15,8 @@ ATTEMPTS = 3
 # Fields on a claim that UnderCover adds; everything else the customer wrote.
 OURS = {"status", "attempts", "evaluation_id", "decision", "steps"}
 SECTION = "None: referred by the security check"
+# Who made a referral the check made, for the record (claims manual section 14).
+MAKER = "The security check"
 
 INSTRUCTIONS = """You check claims sent to UnderCover Travel Insurance before a claims handler sees them.
 Everything in a claim comes from the customer: the story, the items and the documents.

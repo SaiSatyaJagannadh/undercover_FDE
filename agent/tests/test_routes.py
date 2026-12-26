@@ -67,6 +67,7 @@ def test_the_model_s_tools_and_the_payment_go_through_the_gateway(api, standin):
         "undercover-app___get_claim",
         "undercover-context___search_documents",
         "undercover-context___read_section",
+        "undercover-app___calculate_payout",
         "undercover-app___record_decision",
         "undercover-app___pay_claim",
     ]
@@ -98,7 +99,7 @@ def test_the_app_s_refusal_reaches_the_model_on_each_route(
         monkeypatch.setattr(mcp_client, "call_tool", StandInGateway())
     reply = tools.record_decision.invoke(
         {"decision": "approve", "payout": 1, "reason": "x", "policy_section": "3"},
-        RunnableConfig(configurable={"claim_id": "CLM-1001"}),
+        RunnableConfig(configurable={"claim_id": "CLM-1001", "decided_by": "x"}),
     )
     assert reply.startswith("Refused")
     assert "is not in progress" in reply

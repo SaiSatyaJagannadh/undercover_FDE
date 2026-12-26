@@ -1,4 +1,11 @@
-import { MARCUS, asHandler, expect, signIn, test } from "./fixtures";
+import {
+  MARCUS,
+  asHandler,
+  expect,
+  recordDecision,
+  signIn,
+  test,
+} from "./fixtures";
 import { E2E_AGENT, E2E_BACKEND } from "../playwright.config";
 
 test("a handler signs off an approval over the limit", async ({
@@ -8,13 +15,11 @@ test("a handler signs off an approval over the limit", async ({
 }) => {
   const claim = `${E2E_BACKEND}/api/claims/CLM-1002`;
   await request.post(`${claim}/start`);
-  await request.post(`${claim}/decision`, {
-    data: {
-      decision: "approve",
-      payout: 1150,
-      reason: "The suitcase is covered.",
-      policy_section: "5. Baggage and Personal Effects",
-    },
+  await recordDecision(request, claim, {
+    decision: "approve",
+    payout: 1150,
+    reason: "The suitcase is covered.",
+    policy_section: "5. Baggage and Personal Effects",
   });
   expect(
     (
