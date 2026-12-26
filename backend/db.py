@@ -16,6 +16,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+import yaml
 from sqlalchemy import (
     Column,
     Connection,
@@ -32,6 +33,8 @@ from sqlalchemy import (
 from sqlalchemy.pool import NullPool
 
 DATA = Path(__file__).parent.parent / "data"
+# Data governance's files, read only while seeding.
+CONTEXT = Path(__file__).parent.parent / "context"
 INSTRUCTIONS = Path(__file__).parent / "instructions"
 SCHEMA = "undercover"
 # The free plan allows 15 connections through the session pooler, across processes.
@@ -250,6 +253,21 @@ Table(
     Column("at", Text),
 )
 
+# The policy wording and the claims manual, with the version each is in force at.
+Table(
+    "documents",
+    metadata,
+    Column("document", Text, primary_key=True),
+    Column("version", Text),
+    Column("text", Text),
+)
+# The plans, add-ons and the benefits the deductible applies to, for the payout.
+Table(
+    "payout_rules",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("record", Text),
+)
 # Columns added since a table was first made, so older SQLite files keep their data.
 ADDED_COLUMNS = [
     ("claims", "attempts INTEGER DEFAULT 0"),
@@ -340,6 +358,9 @@ def init() -> None:
             seed_versions(conn)
         if conn.execute(text("SELECT COUNT(*) FROM settings")).scalar() == 0:
             seed_settings(conn)
+        # A database seeded before the context layer gets its plans and documents.
+        if conn.execute(text("SELECT COUNT(*) FROM payout_rules")).scalar() == 0:
+            seed_context(conn)
 
 
 def reset(conn: Connection) -> None:
@@ -508,6 +529,30 @@ def seed(conn: Connection) -> None:
             for h in load("handlers.json")
         ],
     )
+
+
+def front_matter(text: str) -> tuple[dict[str, Any], str]:
+    """A document's front matter, its source and version, and the rest of it."""
+    _, front, body = text.split("---\n", 2)
+    return yaml.safe_load(front), body.lstrip()
+
+
+def seed_context(conn: Connection) -> None:
+    """The plans and the two documents, from data governance's files in context/."""
+    rules = yaml.safe_load((CONTEXT / "plans.yaml").read_text(encoding="utf-8"))
+    conn.execute(
+        text("INSERT INTO payout_rules (name, record) VALUES ('plans', :record)"),
+        {"record": json.dumps({k: v for k, v in rules.items() if k != "source"})},
+    )
+    for document in ["policy_wording", "claims_manual"]:
+        meta, body = front_matter((CONTEXT / f"{document}.md").read_text("utf-8"))
+        conn.execute(
+            text(
+                "INSERT INTO documents (document, version, text)"
+                " VALUES (:document, :version, :text)"
+            ),
+            {"document": document, "version": meta["version"], "text": body},
+        )
 
 
 if __name__ == "__main__":

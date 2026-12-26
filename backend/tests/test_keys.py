@@ -63,8 +63,6 @@ def test_the_agents_api_has_exactly_its_operations(client):
         "get_claim",
         "get_policy",
         "get_claim_history",
-        "list_documents",
-        "read_section",
         "calculate_payout",
         "record_decision",
         "pay_claim",

@@ -70,22 +70,6 @@ def get_claim_history(config: RunnableConfig) -> str:
     return use(config, APP, "get_claim_history", customer_id=customer_id)
 
 
-@tool
-def list_documents(config: RunnableConfig) -> str:
-    """List the sections of the policy wording and the claims manual."""
-    return use(config, APP, "list_documents")
-
-
-@tool
-def read_section(
-    document: Literal["policy_wording", "claims_manual"],
-    number: int,
-    config: RunnableConfig,
-) -> str:
-    """Read one numbered section of the policy wording or the claims manual."""
-    return use(config, APP, "read_section", document=document, number=number)
-
-
 class Line(BaseModel):
     """One covered item or expense on a claim."""
 
@@ -159,17 +143,75 @@ def record_decision(
     )
 
 
-TOOLS = [
+@tool
+def lookup_term(term: str, config: RunnableConfig) -> str:
+    """Look up a term the policy wording defines, with the sections it comes from."""
+    return use(config, CONTEXT, "lookup_term", term=term)
+
+
+@tool
+def describe_fields(
+    record: Literal["claim", "policy", "previous_claim"], config: RunnableConfig
+) -> str:
+    """Describe what each field of a claim, a policy or a previous claim means."""
+    return use(config, CONTEXT, "describe_fields", record=record)
+
+
+@tool
+def get_plan(
+    plan: Literal["economy", "premium", "first"], config: RunnableConfig
+) -> str:
+    """Get one plan's limits, waiting periods and deductible, and the add-ons."""
+    return use(config, CONTEXT, "get_plan", plan=plan)
+
+
+@tool
+def get_claim_rules(config: RunnableConfig) -> str:
+    """Get the claim rules: the filing window, look-back, repeat claims and meals."""
+    return use(config, CONTEXT, "get_claim_rules")
+
+
+@tool
+def search_reference_data(query: str, config: RunnableConfig) -> str:
+    """Search outside events, places and products for facts with every query word."""
+    return use(config, CONTEXT, "search_reference_data", query=query)
+
+
+@tool
+def search_documents(query: str, config: RunnableConfig) -> str:
+    """Search the policy wording and the claims manual for sections with every word."""
+    return use(config, CONTEXT, "search_documents", query=query)
+
+
+@tool
+def read_section(
+    document: Literal["policy_wording", "claims_manual"],
+    number: int,
+    config: RunnableConfig,
+) -> str:
+    """Read one numbered section of the policy wording or the claims manual."""
+    return use(config, CONTEXT, "read_section", document=document, number=number)
+
+
+APP_TOOLS = [
     get_claim,
     get_policy,
     get_claim_history,
-    list_documents,
-    read_section,
     calculate_payout,
     record_decision,
 ]
+CONTEXT_TOOLS = [
+    lookup_term,
+    describe_fields,
+    get_plan,
+    get_claim_rules,
+    search_reference_data,
+    search_documents,
+    read_section,
+]
+TOOLS = [*APP_TOOLS, *CONTEXT_TOOLS]
 # Where each of the model's tools lives, for its name on the Gateway.
-TARGETS = {t.name: APP for t in TOOLS}
+TARGETS = {t.name: APP for t in APP_TOOLS} | {t.name: CONTEXT for t in CONTEXT_TOOLS}
 
 
 def tool_name(name: str) -> str:

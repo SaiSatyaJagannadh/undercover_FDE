@@ -20,9 +20,9 @@ Approved by the student, who asked for it to be built in the same message. Each 
 - Seeding loads the plans (a new `payout_rules` table) and the documents, with their versions (a new `documents` table), from `context/`. The payout rules are read from the database. The app's `list_documents` and `read_section` routes go, so the agent's API has 6 operations.
 - Our instructions never held the documents' text (the agent reads sections), so I keep that as it is.
 
-- [ ] Tests: each tool against the real files, an unknown term and a missing section; the Lambda handler twice in one process with a Function URL's host; the agent's API with six operations
-- [ ] The context group check passes in `npm run check`
-- [ ] Live: with `npm run dev`, the context layer's tools answer on the direct route
+- [x] Tests: each tool against the real files, an unknown term and a missing section; the Lambda handler twice in one process with a Function URL's host; the agent's real MCP client against the served layer, leaving the thread's loop alone (`context/tests/test_server.py`); seeding from `context/` and the agent's API with six operations (`backend/tests`)
+- [x] The context group check passes in `npm run check` (`npm run check:context`)
+- [x] Live: with `npm run dev`, each context tool answered on the direct route with its file and source, and a missing section came back as a refusal. A database seeded before this change gets its plans and documents at startup, and a payout worked on the live database ($50)
 
 ## Phase 3: a complete decision record
 - `calculate_payout` moves to `/api/claims/{id}/payout` and keeps the latest calculation for the claim's attempt.

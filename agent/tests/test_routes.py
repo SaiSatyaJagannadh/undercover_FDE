@@ -10,7 +10,7 @@ from mcp.shared.exceptions import McpError
 from mcp.types import ErrorData
 
 from agent import direct, gateway, main, mcp_client, tools
-from agent.tests.conftest import script, stub
+from agent.tests.conftest import REAL_CALL_TOOL, context_answer, script, stub
 from signins import as_handler
 
 
@@ -33,6 +33,8 @@ class StandInGateway:
         if operation in self.refuse:
             message = "Tool Execution Denied: the policy forbids it"
             raise McpError(ErrorData(code=-32002, message=message))
+        if target == "undercover-context":
+            return context_answer(operation, arguments)
         reply = direct.call(target, operation, arguments)
         refused = reply.startswith("Refused")
         return refused, reply.partition(": ")[2] if refused else reply
@@ -63,8 +65,8 @@ def test_the_model_s_tools_and_the_payment_go_through_the_gateway(api, standin):
     assert line == "CLM-1001: approve $420.00, decided"
     assert standin.names == [
         "undercover-app___get_claim",
-        "undercover-app___list_documents",
-        "undercover-app___read_section",
+        "undercover-context___search_documents",
+        "undercover-context___read_section",
         "undercover-app___record_decision",
         "undercover-app___pay_claim",
     ]
@@ -103,11 +105,11 @@ def test_the_app_s_refusal_reaches_the_model_on_each_route(
 
 
 def test_the_gateway_s_refusal_is_recorded_and_the_work_goes_on(api, standin):
-    standin.refuse = ("list_documents",)
+    standin.refuse = ("search_documents",)
     line = main.work_claim("CLM-1001", None, stub(*script()))
     assert line == "CLM-1001: approve $420.00, decided"
     assert any(
-        text.startswith("The Gateway refused undercover-app___list_documents")
+        text.startswith("The Gateway refused undercover-context___search_documents")
         for text in steps(api)
     )
 
@@ -144,7 +146,7 @@ def test_the_mcp_client_unwraps_the_gateway_s_refusal(monkeypatch):
 
     monkeypatch.setattr(mcp_client, "session_call", denied)
     with pytest.raises(McpError, match="Tool Execution Denied"):
-        mcp_client.call_tool("https://gateway.example/mcp", "x___y", {}, None)
+        REAL_CALL_TOOL("https://gateway.example/mcp", "x___y", {}, None)
 
 
 def test_the_gateway_signs_its_requests(standin):

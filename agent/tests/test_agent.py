@@ -77,7 +77,7 @@ def test_a_claim_stopped_partway_carries_on(api):
     assert worked["attempts"] == 1
     steps = [step["text"] for step in worked["steps"]]
     assert steps.count("get_claim()") == 1
-    assert steps.count("list_documents()") == 1
+    assert steps.count("search_documents(query=delay)") == 1
     assert graph_state("CLM-1001-1").values["model_calls"] == len(replies)
 
 
@@ -90,7 +90,7 @@ def test_a_claim_that_fails_starts_afresh(api):
 
 
 def test_too_many_model_calls(api):
-    calls = [tool_call("list_documents", {}, str(n)) for n in range(31)]
+    calls = [tool_call("get_claim_rules", {}, str(n)) for n in range(31)]
     line = main.work_claim("CLM-1001", None, stub(*calls))
     assert line.endswith("it made more than 30 model calls")
     assert claim(api)["status"] == "waiting"

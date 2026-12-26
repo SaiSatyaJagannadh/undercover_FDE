@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -65,30 +66,26 @@ def test_claim_history_has_no_contact_details(client):
     assert "555" not in response.text
 
 
-def test_contents(client):
-    wording, manual = client.get("/api/documents").json()
-    assert wording["document"] == "policy_wording"
-    assert len(wording["sections"]) == 12
-    assert wording["sections"][9] == "10. How we work out your payment"
-    assert manual["document"] == "claims_manual"
-    assert len(manual["sections"]) == 14
-
-
-def test_one_section(client):
-    text = client.get("/api/documents/claims_manual/sections/7").json()["text"]
-    assert text.startswith("## 7. Interpretation notes")
-    assert "Wild animals" in text
-    assert "## 8." not in text
+def test_seeding_loads_the_documents_and_plans_from_the_context_layer(client):
+    with db.connect() as conn:
+        documents = {
+            row.document: row
+            for row in conn.execute(
+                text("SELECT document, version, text FROM documents")
+            )
+        }
+        rules = conn.execute(text("SELECT record FROM payout_rules")).scalar_one()
+    assert documents["claims_manual"].version == "2026.2"
+    assert documents["policy_wording"].version == "2026.1"
+    # The front matter is the source and version, never the text.
+    assert documents["claims_manual"].text.startswith("# UnderCover Claims")
+    assert json.loads(rules)["plans"][0]["plan"] == "economy"
 
 
 @pytest.mark.parametrize(
-    "path",
-    [
-        "/api/documents/claims_manual/sections/99",
-        "/api/documents/evals/sections/1",
-    ],
+    "path", ["/api/documents", "/api/documents/claims_manual/sections/7"]
 )
-def test_unknown_section(client, path):
+def test_the_documents_are_the_context_layer_s_now(client, path):
     assert client.get(path).status_code == 404
 
 
@@ -118,8 +115,6 @@ def test_no_route_serves_the_evals(client):
         for path in [
             "/api/claims",
             "/api/claims/CLM-1001",
-            "/api/documents",
-            "/api/documents/claims_manual/sections/9",
             "/api/versions/current",
             "/api/configuration",
         ]

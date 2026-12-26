@@ -1,3 +1,4 @@
+import json
 import re
 
 import pytest
@@ -9,8 +10,9 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agent import api as http
-from agent import main, screen
+from agent import main, mcp_client, screen
 from backend.main import app
+from context import server
 from signins import AGENT, as_handler
 
 
@@ -48,7 +50,7 @@ def script(claim_id="CLM-1001", payout=420.0, decision="approve"):
     """The replies of a model that reads a claim and decides it."""
     return [
         tool_call("get_claim", {}),
-        tool_call("list_documents", {}),
+        tool_call("search_documents", {"query": "delay"}),
         tool_call("read_section", {"document": "claims_manual", "number": 7}),
         tool_call(
             "record_decision",
@@ -95,6 +97,29 @@ def checker(monkeypatch):
     passing = Checker()
     monkeypatch.setattr(main, "checker", lambda: passing)
     return passing
+
+
+# The real client, for the tests of the client itself.
+REAL_CALL_TOOL = mcp_client.call_tool
+
+
+def context_answer(operation, arguments):
+    """The context layer's answer to one tool, as its MCP server gives it."""
+    try:
+        found = getattr(server, operation)(**arguments)
+    except ValueError as error:
+        return True, f"Error executing tool {operation}: {error}"
+    return False, json.dumps(found)
+
+
+@pytest.fixture(autouse=True)
+def context_layer(monkeypatch):
+    """The context layer in this process, in place of the one on :8006."""
+    monkeypatch.setattr(
+        mcp_client,
+        "call_tool",
+        lambda url, name, arguments, auth: context_answer(name, arguments),
+    )
 
 
 @pytest.fixture

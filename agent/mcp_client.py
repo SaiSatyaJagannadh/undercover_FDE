@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 from mcp.types import TextContent
 
 
@@ -39,7 +39,8 @@ async def session_call(
     url: str, name: str, arguments: dict[str, Any], auth: httpx.Auth | None
 ) -> tuple[bool, str]:
     async with (
-        streamablehttp_client(url, auth=auth, timeout=60) as (read, write, _),
+        httpx.AsyncClient(auth=auth, timeout=60) as http,
+        streamable_http_client(url, http_client=http) as (read, write, _),
         ClientSession(read, write) as session,
     ):
         await session.initialize()

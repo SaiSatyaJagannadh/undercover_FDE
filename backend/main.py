@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import secrets
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
@@ -21,10 +20,6 @@ from sqlalchemy import Connection, inspect, text
 
 from backend import agent_service, auth, db, diff, improve, judge, payout, score
 
-DOCUMENTS = {
-    "policy_wording": "the policy wording",
-    "claims_manual": "the claims manual",
-}
 MAX_ATTEMPTS = 2
 # The dashboard's build, from npm run build, served beside the API when it exists.
 DASHBOARD = Path(__file__).parent.parent / "dashboard" / "dist"
@@ -304,14 +299,12 @@ def health() -> dict[str, str]:
 
 
 # The claim agent's operations: the Gateway makes each one a tool, named by its
-# operation_id and described by its docstring. Ed's build names the documents
-# operations search_documents and read_section; ours are the agent's own tools.
+# operation_id and described by its docstring. The documents are the context
+# layer's.
 AGENT_OPERATIONS = {
     "get_claim",
     "get_policy",
     "get_claim_history",
-    "list_documents",
-    "read_section",
     "calculate_payout",
     "record_decision",
     "pay_claim",
@@ -407,7 +400,10 @@ def calculate_payout(
 ) -> dict[str, Any]:
     """Work out the payout on an approved claim with UnderCover's payout rules."""
     policy = record(conn, "policies", "policy_id", policy_id)
-    return payout.work_out_payout(policy, request, settings_of(conn)["approval_limit"])
+    rules = record(conn, "payout_rules", "name", "plans")
+    return payout.work_out_payout(
+        policy, request, settings_of(conn)["approval_limit"], rules
+    )
 
 
 @app.get(
@@ -418,44 +414,6 @@ def calculate_payout(
 def get_claim_history(customer_id: str, conn: Conn) -> list[dict[str, Any]]:
     """Get a customer's earlier claims, without their contact details."""
     return record(conn, "customers", "customer_id", customer_id)["previous_claims"]
-
-
-def sections(document: str) -> dict[str, str]:
-    """Split a document into its numbered sections, keyed by number."""
-    if document not in DOCUMENTS:
-        raise HTTPException(404, f"There is no document {document}")
-    text = (db.DATA / f"{document}.md").read_text(encoding="utf-8")
-    parts = re.split(r"^(?=## \d+\. )", text, flags=re.MULTILINE)[1:]
-    return {part.split(".")[0].removeprefix("## "): part.strip() for part in parts}
-
-
-@app.get("/api/documents", operation_id="list_documents", dependencies=SHARED)
-def list_documents() -> list[dict[str, Any]]:
-    """List the policy wording and the claims manual with their section headings."""
-    return [
-        {
-            "document": document,
-            "title": title,
-            "sections": [
-                text.splitlines()[0].removeprefix("## ")
-                for text in sections(document).values()
-            ],
-        }
-        for document, title in DOCUMENTS.items()
-    ]
-
-
-@app.get(
-    "/api/documents/{document}/sections/{number}",
-    operation_id="read_section",
-    dependencies=SHARED,
-)
-def read_section(document: str, number: str) -> dict[str, str]:
-    """Get one numbered section of the policy wording or the claims manual."""
-    found = sections(document).get(number)
-    if found is None:
-        raise HTTPException(404, f"There is no section {number} in {document}")
-    return {"text": found}
 
 
 def settings_of(conn: Connection) -> dict[str, Any]:
