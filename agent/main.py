@@ -29,12 +29,14 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.store.base import BaseStore
 from langgraph.types import Command, interrupt
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import SecretStr
 
 from agent import gateway, screen, tools
+from agent import memory as customers
 from agent.api import call, record_step
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -256,16 +258,30 @@ def pay(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
 def after_agent(state: ClaimState) -> str:
     """Run the tools the model asked for, or check what the claim needs."""
     last = state["messages"][-1]
-    return "tools" if isinstance(last, AIMessage) and last.tool_calls else "check"
+    return "tools" if isinstance(last, AIMessage) and last.tool_calls else "remember"
 
 
 def build(
-    llm: BaseChatModel, saver: BaseCheckpointSaver, instructions: str
+    llm: BaseChatModel,
+    saver: BaseCheckpointSaver,
+    instructions: str,
+    memory_store: BaseStore | None = None,
 ) -> CompiledStateGraph:
-    """The claim agent's graph: the security check, agent and tools, then wait for
-    sign-off, then pay."""
-    model_with_tools = llm.bind_tools(tools.TOOLS)
+    """The claim agent's graph: the security check, agent and tools, then remember
+    the claim, wait for sign-off and pay. With a memory, the model can search it."""
+    tool_list = tools.WITH_MEMORY if memory_store else tools.TOOLS
+    model_with_tools = llm.bind_tools(tool_list)
     system = SystemMessage(instructions)
+
+    def remember(state: ClaimState) -> dict[str, Any]:
+        """Save the claim and the agent's decision to memory, once, in code."""
+        claim = read_claim(state["claim_id"])
+        if claim["decision"] is None:
+            return {}
+        saved = customers.remember(memory_store, claim)
+        if saved:
+            record_step(state["claim_id"], f"Saved to memory: {saved}")
+        return {}
 
     def agent(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
         """Call the model with the conversation so far, and record its steps."""
@@ -281,7 +297,8 @@ def build(
     builder = StateGraph(ClaimState)
     builder.add_node("screen", screen_claim)
     builder.add_node("agent", agent)
-    builder.add_node("tools", ToolNode(tools.TOOLS))
+    builder.add_node("tools", ToolNode(tool_list))
+    builder.add_node("remember", remember)
     builder.add_node("check", check)
     builder.add_node("wait", wait)
     builder.add_node("pay", pay)
@@ -290,14 +307,15 @@ def build(
     builder.add_conditional_edges(
         "screen", lambda state: state["route"], ["agent", END]
     )
-    builder.add_conditional_edges("agent", after_agent, ["tools", "check"])
+    builder.add_conditional_edges("agent", after_agent, ["tools", "remember"])
     builder.add_edge("tools", "agent")
+    builder.add_edge("remember", "check")
     builder.add_conditional_edges(
         "check", lambda state: state["route"], ["wait", "pay", END]
     )
     builder.add_edge("wait", "pay")
     builder.add_conditional_edges("pay", lambda state: state["route"], ["wait", END])
-    return builder.compile(checkpointer=saver)
+    return builder.compile(checkpointer=saver, store=memory_store)
 
 
 @cache
@@ -431,7 +449,11 @@ def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
         version = version_for(run_id)
         maker = f"The UnderCover Agent, version {version['version']}"
         settings.setdefault("configurable", {})["decided_by"] = maker
-        graph = build(llm or model(version), checkpointer(), version["instructions"])
+        # Memory is for the queue's claims, never an evaluation's copies.
+        remembers = customers.store() if claim["evaluation_id"] is None else None
+        graph = build(
+            llm or model(version), checkpointer(), version["instructions"], remembers
+        )
         begin = carry_on(graph, settings, claim)
         # A decided claim is only carried on to end a thread left waiting for its
         # sign-off, which has paid it.

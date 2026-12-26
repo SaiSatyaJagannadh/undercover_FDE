@@ -8,13 +8,15 @@ own customer's data (claims manual section 11).
 
 import os
 from types import ModuleType
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
+from langgraph.prebuilt import InjectedStore
+from langgraph.store.base import BaseStore
 from pydantic import BaseModel, Field
 
-from agent import api, direct, gateway
+from agent import api, direct, gateway, memory
 
 APP = "undercover-app"
 CONTEXT = "undercover-context"
@@ -194,6 +196,22 @@ def read_section(
     return use(config, CONTEXT, "read_section", document=document, number=number)
 
 
+@tool
+def search_memory(
+    query: str, config: RunnableConfig, store: Annotated[BaseStore, InjectedStore()]
+) -> str:
+    """Search what we remember about this claim's customer from their earlier claims."""
+    claim = known(config)
+    try:
+        found = memory.search(store, claim["customer_id"], claim["claim_id"], query)
+    except Exception as error:  # noqa: BLE001  the model gets it as a refusal
+        return f"Refused: memory couldn't be searched. {error}"
+    api.record_step(
+        claim["claim_id"], f"Searched memory for {query!r}: {len(found)} found"
+    )
+    return "\n".join(found) or "Nothing remembered about this customer yet."
+
+
 APP_TOOLS = [
     get_claim,
     get_policy,
@@ -211,6 +229,8 @@ CONTEXT_TOOLS = [
     read_section,
 ]
 TOOLS = [*APP_TOOLS, *CONTEXT_TOOLS]
+# With memory on, outside evaluations, the model can search it too.
+WITH_MEMORY = [*TOOLS, search_memory]
 # Where each of the model's tools lives, for its name on the Gateway.
 TARGETS = {t.name: APP for t in APP_TOOLS} | {t.name: CONTEXT for t in CONTEXT_TOOLS}
 

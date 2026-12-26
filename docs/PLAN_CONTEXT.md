@@ -38,8 +38,8 @@ Approved by the student, who asked for it to be built in the same message. Each 
 - `search_memory` is searched only under this claim's customer, and leaves out the claim's own summary. The tool exists only when memory is on and the run isn't an evaluation. AgentCore errors are logged, or given to the model as a refusal.
 - The instructions (`claim.md`) and the improver's tool sentence are updated.
 
-- [ ] Tests with a stand-in store: the two events after a decision, nothing for a referral by the check or an evaluation's copy, a search kept to the customer, no memory tool when memory is off
-- [ ] Live: with no `UNDERCOVER_MEMORY_ID`, the agent works as before with no memory tool
+- [x] Tests with a stand-in store: the two events after a decision, without the story or documents; nothing for a referral by the check or an evaluation's copy; a search kept to the customer that leaves out the claim's own summary; no memory tool when memory is off; AgentCore out of reach (`agent/tests/test_memory.py`)
+- [ ] Live: with no `UNDERCOVER_MEMORY_ID`, the agent works as before with no memory tool. Folded into the final CLM-1005 run; `.env` has no `UNDERCOVER_MEMORY_ID`
 
 ## Phase 5: every step on the claim page
 - Steps get a `kind` (step, tool, lookup, memory, refusal) and a JSON `detail`. A lookup records its file and that file's source.

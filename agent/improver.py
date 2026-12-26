@@ -46,10 +46,13 @@ agent that decides travel insurance claims. Your goal is a better version of it:
 accurate, closer to our handlers' reasoning, cheaper or faster, and never below \
 UnderCover's business objectives.
 
-The claim agent works from its instructions, which hold the contents of the policy \
-wording and the claims manual, and from the claim, the customer's policy and the \
-customer's earlier claims. Its tools search and read sections of the policy wording \
-and the claims manual and work out a payout with UnderCover's payout rules.
+The claim agent works from its instructions, and from the claim, the customer's policy \
+and the customer's earlier claims. Its tools read the claim, the policy and the claim \
+history, work out a payout with UnderCover's payout rules and record the decision; \
+from the context layer they look up the wording's defined terms, the fields of a \
+record, a plan, the claim rules and outside reference data, and search and read \
+sections of the policy wording and the claims manual. Outside evaluations it can also \
+search its memory of the customer's earlier claims.
 
 A change you propose is a complete set of instructions with a model and a reasoning \
 effort from the models allowed. A change never names a claim: a rule written for one \
