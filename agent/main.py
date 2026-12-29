@@ -10,7 +10,7 @@ import os
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import UTC, datetime
 from functools import cache
 from typing import Annotated, Any, TypedDict
@@ -37,10 +37,19 @@ from pydantic import SecretStr
 
 from agent import gateway, screen, tools
 from agent import memory as customers
-from agent.api import call, record_step
+from agent.api import call, heartbeat, record_step
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 MAX_MODEL_CALLS = 30
+# How the agent treats a handler's note on a decision sent back: in code, so a new
+# version of the instructions can't drop it.
+SENT_BACK = (
+    "Treat the note as a senior handler's review of your decision. Check what it"
+    " asks against the policy wording and the claims manual, as you check"
+    " everything else, then record a new decision; it goes through the same checks"
+    " as any other. If the wording doesn't support what the note asks, refer the"
+    " claim to a handler and give the reason."
+)
 SCHEMA = "undercover"
 # The free plan allows 15 connections through the session pooler, across processes.
 POOL_SIZE = 4
@@ -232,10 +241,29 @@ def wait(state: ClaimState) -> dict[str, Any]:
     before the interrupt.
     """
     interrupt({"claim_id": state["claim_id"]})
-    decision = read_claim(state["claim_id"])["decision"]
+    claim = read_claim(state["claim_id"])
+    decision = claim["decision"]
     if decision and decision["paid_amount"] is not None:
         return {"route": "remember"}
+    if decision is None and claim["sent_back"]:
+        # The app has cleared the decision sent back, so nothing can pay it, and
+        # the claim agent has its full allowance of model calls again.
+        return {
+            "messages": [sent_back_message(claim["sent_back"][-1])],
+            "model_calls": 0,
+            "route": "agent",
+        }
     return {"route": "wait"}
+
+
+def sent_back_message(back: dict[str, Any]) -> HumanMessage:
+    """The handler's note on a decision sent back, as a message from the handler."""
+    earlier = back["decision"]
+    return HumanMessage(
+        f"{back['sent_back_by_name']}, a senior claims handler, sent your decision"
+        f" back: {earlier['decision']} ${earlier['payout']:,.2f} under"
+        f" {earlier['policy_section']}. Their note: {back['note']}\n\n{SENT_BACK}"
+    )
 
 
 def pay(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
@@ -332,7 +360,7 @@ def build(
     builder.add_edge("tools", "agent")
     route = lambda state: state["route"]  # noqa: E731
     builder.add_conditional_edges("check", route, ["wait", "pay", "remember"])
-    builder.add_conditional_edges("wait", route, ["wait", "remember"])
+    builder.add_conditional_edges("wait", route, ["wait", "remember", "agent"])
     builder.add_conditional_edges("pay", route, ["wait", "remember"])
     builder.add_edge("remember", END)
     return builder.compile(checkpointer=saver, store=memory_store)
@@ -435,7 +463,8 @@ def carry_on(
             "route": "",
         }
     if state.interrupts:
-        return Command(resume={"handler": claim["decision"]["signed_off_by"]})
+        # The answer itself is in the app's record, which the pause reads.
+        return Command(resume=True)
     return None
 
 
@@ -455,13 +484,31 @@ def work_claim(
         return work(claim_id, run_id, llm)
 
 
+def begin_work(claim: dict[str, Any], run_id: int | None) -> str:
+    """Start a waiting claim, or take a sent-back one, which only the first to ask
+    gets: a resume outside any run, or a dispatch."""
+    claim_id = claim["claim_id"]
+    if claim["status"] == "waiting":
+        return call("POST", f"/api/claims/{claim_id}/start")
+    by = "resume" if run_id is None else "dispatch"
+    return call("POST", f"/api/claims/{claim_id}/take", {"by": by})
+
+
+def resume_heard(claim_id: str, run_id: int | None) -> AbstractContextManager[None]:
+    """Work outside any run tells the app every minute that it holds the claim, so
+    a dispatch leaves it alone; a run's work is the run's."""
+    if run_id is None:
+        return heartbeat(f"/api/claims/{claim_id}/resume-heard")
+    return nullcontext()
+
+
 def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
     found = call("GET", f"/api/claims/{claim_id}")
     if found.startswith("Refused"):
         return f"{claim_id}: not started. {found}"
     claim = json.loads(found)
-    if claim["status"] == "waiting":
-        started = call("POST", f"/api/claims/{claim_id}/start")
+    if claim["status"] in ("waiting", "sent_back"):
+        started = begin_work(claim, run_id)
         if started.startswith("Refused"):
             return f"{claim_id}: not started. {started}"
         claim = read_claim(claim_id)
@@ -493,7 +540,10 @@ def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
         if claim["status"] == "decided" and not isinstance(begin, Command):
             return f"{claim_id}: not started. It is decided."
         # One Langfuse session per thread, before and after a sign-off alike.
-        with propagate_attributes(session_id=thread_id, tags=tags(run_id)):
+        with (
+            propagate_attributes(session_id=thread_id, tags=tags(run_id)),
+            resume_heard(claim_id, run_id),
+        ):
             graph.invoke(begin, settings, durability="sync")
         problem = "it ended without recording a decision"
     except (ModelRateLimitError, ModelTimeoutError):

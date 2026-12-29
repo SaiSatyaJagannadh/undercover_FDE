@@ -7,6 +7,7 @@ import {
   type Claim,
   type Decision,
   type Policy,
+  type SentBack,
   type Source,
   type Step,
 } from "./api";
@@ -76,7 +77,19 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
           </p>
         )}
       </section>
+      {claim.status === "sent_back" && (
+        <section className="panel">
+          <h3>Sent back to the agent</h3>
+          <p>
+            The agent decides the claim again with the handler's note. If it
+            can't be reached, the next dispatch works the claim.
+          </p>
+        </section>
+      )}
       {claim.decision && <DecisionPanel decision={claim.decision} />}
+      {claim.sent_back.map((back) => (
+        <SentBackPanel key={back.sent_back_at} back={back} />
+      ))}
       {claim.status === "waiting_for_signoff" &&
         claim.decision &&
         claim.evaluation_id === null && (
@@ -224,6 +237,26 @@ function DecisionPanel({ decision }: Readonly<{ decision: Decision }>) {
         {decision.signed_off_by &&
           decision.signed_off_at &&
           ` Signed off by ${decision.signed_off_by} on ${when(decision.signed_off_at)}.`}
+      </p>
+    </section>
+  );
+}
+
+function SentBackPanel({ back }: Readonly<{ back: SentBack }>) {
+  return (
+    <section className="panel">
+      <h3>
+        Sent back: {label(back.decision.decision)}{" "}
+        <span className="mono">{money(back.decision.payout)}</span>
+      </h3>
+      <p>{back.decision.reason}</p>
+      <p>
+        <strong>Note:</strong> {back.note}
+      </p>
+      <p className="facts">
+        Sent back by {back.sent_back_by_name ?? back.sent_back_by} on{" "}
+        {when(back.sent_back_at)}. Policy section:{" "}
+        {back.decision.policy_section}.
       </p>
     </section>
   );

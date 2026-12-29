@@ -58,3 +58,35 @@ test("a handler signs off an approval over the limit", async ({
   const calls = await request.get(`${E2E_AGENT}/calls`);
   expect(await calls.json()).toContain("/claims/CLM-1002/resume");
 });
+
+test("a senior handler sends an approval back with a note", async ({
+  page,
+  request,
+}) => {
+  const claim = `${E2E_BACKEND}/api/claims/CLM-1006`;
+  await request.post(`${claim}/start`);
+  await recordDecision(request, claim, {
+    decision: "approve",
+    payout: 1100,
+    reason: "The treatment is covered.",
+    policy_section: "7. Emergency Medical",
+  });
+  await page.goto("/#/claims/CLM-1006");
+  await page.getByRole("button", { name: "Send back" }).click();
+  const note = "Check the clinic bill against the pharmacy receipt.";
+  await page.getByLabel("What the agent should look at again").fill(note);
+  await page.getByRole("button", { name: "Send back to the agent" }).click();
+  await expect(page.getByText("Sent back to the agent")).toBeVisible();
+  await expect(page.getByText(/Sent back by Dana Whitfield on/)).toBeVisible();
+  await expect(
+    page.getByText(`Sent back by Dana Whitfield: ${note}`),
+  ).toBeVisible();
+  const calls = await request.get(`${E2E_AGENT}/calls`);
+  expect(await calls.json()).toContain("/claims/CLM-1006/resume");
+  // Sent back once: it no longer waits for sign-off.
+  const again = await request.post(`${claim}/send-back`, {
+    data: { note },
+    headers: await asHandler(request),
+  });
+  expect(again.status()).toBe(409);
+});

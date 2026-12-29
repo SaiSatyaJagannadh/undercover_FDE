@@ -121,5 +121,6 @@ export const claim: Claim = {
   status: "decided",
   evaluation_id: null,
   decision,
+  sent_back: [],
   steps: [],
 };

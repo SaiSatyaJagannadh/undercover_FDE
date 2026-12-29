@@ -55,6 +55,8 @@ Table(
     Column("started_at", Text),
     # Set on an evaluation's copy of a claim, which never shows in the queue.
     Column("evaluation_id", Integer),
+    # When a resume working a sent-back claim last told the app it was still at it.
+    Column("resume_heard_at", Text),
 )
 for name, key in [("policies", "policy_id"), ("customers", "customer_id")]:
     Table(name, metadata, Column(key, Text, primary_key=True), Column("record", Text))
@@ -88,6 +90,18 @@ Table(
     Column("calculation", Text),
     Column("decided_by", Text),
     Column("manual_version", Text),
+)
+# Each decision a handler sent back, with the note saying what to look at again.
+Table(
+    "sent_backs",
+    metadata,
+    Column("sent_back_id", Integer, primary_key=True, autoincrement=True),
+    Column("claim_id", Text),
+    # The decision as it was sent back, as JSON.
+    Column("decision", Text),
+    Column("note", Text),
+    Column("sent_back_by", Text),
+    Column("sent_back_at", Text),
 )
 # The latest payout calculation on each claim, for the attempt it was worked out in.
 Table(
@@ -289,6 +303,7 @@ ADDED_COLUMNS = [
     ("claims", "attempts INTEGER DEFAULT 0"),
     ("claims", "started_at TEXT"),
     ("claims", "evaluation_id INTEGER"),
+    ("claims", "resume_heard_at TEXT"),
     ("handlers", "email TEXT"),
     ("decisions", "approval_limit DOUBLE PRECISION"),
     ("decisions", "payment_refused TEXT"),

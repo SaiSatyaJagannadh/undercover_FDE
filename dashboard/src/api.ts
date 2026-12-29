@@ -4,6 +4,7 @@ export type Status =
   | "waiting"
   | "in_progress"
   | "waiting_for_signoff"
+  | "sent_back"
   | "decided"
   | "needs_handler";
 
@@ -78,7 +79,17 @@ export interface Claim {
   status: Status;
   evaluation_id: number | null;
   decision: Decision | null;
+  sent_back: SentBack[];
   steps: Step[];
+}
+
+/** A decision a senior handler sent back to the agent, with their note. */
+export interface SentBack {
+  decision: Decision;
+  note: string;
+  sent_back_by: string;
+  sent_back_by_name: string | null;
+  sent_back_at: string;
 }
 
 export interface Policy {
@@ -134,6 +145,7 @@ export const STATUS_LABELS: Record<Status, string> = {
   waiting: "Waiting",
   in_progress: "In progress",
   waiting_for_signoff: "Waiting for sign-off",
+  sent_back: "Sent back",
   decided: "Decided",
   needs_handler: "Left for a handler",
 };

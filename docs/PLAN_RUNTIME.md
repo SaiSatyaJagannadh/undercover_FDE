@@ -27,9 +27,9 @@ The platform team's files are in `setup/setup_week3day4/`; phase 3 moves them to
 - The agent: whoever takes the claim resumes its thread with the note. `wait` returns a message from the handler, naming who sent the decision back, with how to treat it (a senior handler's review, checked against the wording and the manual, referred when the wording doesn't support it), written in code, not the instructions. The graph forgets the earlier decision and resets its model calls. A new decision goes through every check as before; a payout over the limit waits for sign-off again.
 - The dashboard: Sign off and Send back with a required note (up to 1,000 characters); the queue shows "Sent back"; the claim page shows each decision sent back with its note, who and when, beside the current decision, and says when a claim waits for the next dispatch.
 - `backend/instructions/claim.md`: only the line that says a decision can't be changed.
-- [ ] Tests: the send back's refusals; a sign-off and a send back at the same moment; the decision kept with its note; a sent-back claim taken once when the resume and a dispatch both ask; a dispatch started during a resume leaves its claim alone; a new decision that's paid and one that waits for sign-off again; a send back the agent never got, worked by the next dispatch
-- [ ] vitest for the two buttons and the sent-back panel; an end-to-end test of a send back
-- [ ] `npm run check` green; commit and push
+- [x] Tests: the send back's refusals; a sign-off and a send back at the same moment; the decision kept with its note; a sent-back claim taken once when the resume and a dispatch both ask; a dispatch started during a resume leaves its claim alone; a new decision that's paid and one that waits for sign-off again; a send back the agent never got, worked by the next dispatch
+- [x] vitest for the two buttons and the sent-back panel; an end-to-end test of a send back
+- [x] `npm run check` green; commit and push
 
 ## Phase 3: The agent as an AgentCore app
 

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { money, post } from "./api";
 import { useHandler } from "./handler";
 
+const NOTE_LIMIT = 1000;
+
 export function SignOff({
   claimId,
   payout,
@@ -15,9 +17,11 @@ export function SignOff({
 }>) {
   const handler = useHandler();
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [sendingBack, setSendingBack] = useState(false);
+  const [note, setNote] = useState("");
 
-  async function signOff() {
-    const refused = await post(`/api/claims/${claimId}/sign-off`, {});
+  async function answer(path: string, body: object) {
+    const refused = await post(`/api/claims/${claimId}/${path}`, body);
     if (refused) setRefusal(refused);
     else onSignedOff();
   }
@@ -44,14 +48,50 @@ export function SignOff({
           payouts over the limit can. Ask a senior handler to review it.
         </p>
       ) : (
-        <button
-          type="button"
-          className="primary"
-          disabled={!handler}
-          onClick={() => void signOff()}
-        >
-          Approve and sign off
-        </button>
+        <div className="decide-buttons">
+          <button
+            type="button"
+            className="primary"
+            disabled={!handler}
+            onClick={() => void answer("sign-off", {})}
+          >
+            Approve and sign off
+          </button>
+          {sendingBack ? (
+            <div className="rejection">
+              <label>
+                What the agent should look at again
+                <textarea
+                  value={note}
+                  rows={3}
+                  maxLength={NOTE_LIMIT}
+                  onChange={(event) => {
+                    setNote(event.target.value);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="secondary"
+                disabled={!note.trim()}
+                onClick={() => void answer("send-back", { note })}
+              >
+                Send back to the agent
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="secondary"
+              disabled={!handler}
+              onClick={() => {
+                setSendingBack(true);
+              }}
+            >
+              Send back
+            </button>
+          )}
+        </div>
       )}
       {refusal && (
         <p role="alert" className="error">

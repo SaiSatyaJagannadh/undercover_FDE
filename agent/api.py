@@ -2,11 +2,16 @@
 one of the model's tools or the payment, on either route."""
 
 import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
 
 BACKEND_URL = "http://localhost:8000"
+# How often work in hand tells the app it's still going.
+HEARTBEAT_SECONDS = 60
 
 
 def backend() -> httpx.Client:
@@ -36,3 +41,24 @@ def record_step(
     a refusal, with its detail."""
     body = {"text": text, "kind": kind, "detail": detail or {}}
     call("POST", f"/api/claims/{claim_id}/steps", body)
+
+
+@contextmanager
+def heartbeat(path: str) -> Iterator[None]:
+    """Tell the app every minute, while the work inside goes on, that it's still
+    going; work the app hasn't heard about for five minutes counts as stopped."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(HEARTBEAT_SECONDS):
+            try:
+                call("POST", path)
+            except httpx.HTTPError:
+                continue
+
+    beating = threading.Thread(target=beat, daemon=True)
+    beating.start()
+    try:
+        yield
+    finally:
+        stop.set()

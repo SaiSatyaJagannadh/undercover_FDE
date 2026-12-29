@@ -5,7 +5,7 @@ import os
 import secrets
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -55,6 +55,18 @@ class Payment(BaseModel):
 
 class Failure(BaseModel):
     reason: str
+
+
+class SendBack(BaseModel):
+    note: str = Field(
+        min_length=1, max_length=1000, description="What to look at again"
+    )
+
+
+class Taking(BaseModel):
+    by: Literal["resume", "dispatch"] = Field(
+        description="A resume of the claim, or a dispatch working it"
+    )
 
 
 class AgentsAtOnce(BaseModel):
@@ -183,6 +195,16 @@ class Settings(BaseModel):
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+# Work the app hasn't heard about for this long counts as stopped.
+QUIET_MINUTES = 5
+
+
+def ago(minutes: int) -> str:
+    return (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(
+        timespec="seconds"
+    )
 
 
 @asynccontextmanager
@@ -403,8 +425,29 @@ def get_claim(claim_id: str, conn: Conn) -> dict[str, Any]:
         "attempts": row["attempts"] if row else 0,
         "evaluation_id": row["evaluation_id"] if row else None,
         "decision": decision_of(conn, claim_id),
+        "sent_back": sent_backs_of(conn, claim_id),
         "steps": steps,
     }
+
+
+def sent_backs_of(conn: Connection, claim_id: str) -> list[dict[str, Any]]:
+    """Each decision sent back on a claim, oldest first, with its note, who sent it
+    back and when."""
+    return [
+        {
+            "decision": json.loads(found["decision"]),
+            "note": found["note"],
+            "sent_back_by": found["sent_back_by"],
+            "sent_back_by_name": handler_name(conn, found["sent_back_by"]),
+            "sent_back_at": found["sent_back_at"],
+        }
+        for found in rows(
+            conn,
+            "SELECT decision, note, sent_back_by, sent_back_at FROM sent_backs"
+            " WHERE claim_id = :id ORDER BY sent_back_id",
+            id=claim_id,
+        )
+    ]
 
 
 @app.get("/api/policies/{policy_id}", operation_id="get_policy", dependencies=SHARED)
@@ -706,7 +749,7 @@ def reset_claims(reset: ClaimsReset, conn: Conn, _: Handler) -> dict[str, int]:
     ]
     existing = inspect(conn).get_table_names()
     for claim_id in ids:
-        for table in ["decisions", "steps", "work_spans"]:
+        for table in ["decisions", "steps", "work_spans", "sent_backs"]:
             run_sql(conn, f"DELETE FROM {table} WHERE claim_id = :id", id=claim_id)  # noqa: S608
         # A fresh thread: the agent's thread is the claim id and its attempts.
         for table in db.CHECKPOINT_TABLES:
@@ -846,10 +889,15 @@ def summarize(claims: list[dict[str, Any]]) -> dict[str, Any]:
 @app.post("/api/runs/dispatches", operation_id="create_dispatch", dependencies=AGENT)
 def create_dispatch(settings: DispatchSettings, conn: Conn) -> dict[str, Any]:
     """Create a dispatch of the first claims in progress or waiting, oldest first."""
+    # A claim in progress that a resume has spoken for in the last five minutes is
+    # the resume's.
     found = rows(
         conn,
         "SELECT claim_id, record FROM claims WHERE evaluation_id IS NULL"
-        " AND status IN ('in_progress', 'waiting') ORDER BY position",
+        " AND (status IN ('waiting', 'sent_back') OR (status = 'in_progress'"
+        " AND (resume_heard_at IS NULL OR resume_heard_at < :quiet)))"
+        " ORDER BY position",
+        quiet=ago(QUIET_MINUTES),
     )
     oldest_first = sorted(
         found, key=lambda row: json.loads(row["record"])["submitted_on"]
@@ -1265,6 +1313,64 @@ def waiting_for_signoff(conn: Connection, claim_id: str) -> None:
     if not taken:
         status_of(conn, claim_id)
         raise HTTPException(409, f"{claim_id} is not waiting for sign-off")
+
+
+@app.post("/api/claims/{claim_id}/send-back", operation_id="send_back_claim")
+def send_back_claim(claim_id: str, back: SendBack, handler: Handler) -> dict[str, Any]:
+    """Send an approval over the limit back to the agent with a note, to decide anew."""
+    senior(handler, "send a payout over the limit back")
+    with db.connect() as conn:
+        waiting_for_signoff(conn, claim_id)
+        decision = decision_of(conn, claim_id)
+        run_sql(
+            conn,
+            "INSERT INTO sent_backs (claim_id, decision, note, sent_back_by,"
+            " sent_back_at) VALUES (:id, :decision, :note, :by, :at)",
+            id=claim_id,
+            decision=json.dumps(decision),
+            note=back.note,
+            by=handler["handler_id"],
+            at=now(),
+        )
+        run_sql(conn, "DELETE FROM decisions WHERE claim_id = :id", id=claim_id)
+        set_status(conn, claim_id, "sent_back")
+        add_step(conn, claim_id, f"Sent back by {handler['name']}: {back.note}")
+    agent_service.resume(claim_id)
+    with db.connect() as conn:
+        return get_claim(claim_id, conn)
+
+
+@app.post("/api/claims/{claim_id}/take", operation_id="take_claim", dependencies=AGENT)
+def take_claim(claim_id: str, taking: Taking, conn: Conn) -> dict[str, str]:
+    """Take a sent-back claim for work; only the first to ask gets it."""
+    taken = run_sql(
+        conn,
+        "UPDATE claims SET status = 'in_progress', resume_heard_at = :heard"
+        " WHERE claim_id = :id AND status = 'sent_back'",
+        heard=now() if taking.by == "resume" else None,
+        id=claim_id,
+    )
+    if not taken:
+        status_of(conn, claim_id)
+        raise HTTPException(409, f"{claim_id} is not sent back")
+    return {"status": "in_progress"}
+
+
+@app.post(
+    "/api/claims/{claim_id}/resume-heard",
+    operation_id="record_resume_heard",
+    dependencies=AGENT,
+)
+def record_resume_heard(claim_id: str, conn: Conn) -> dict[str, str]:
+    """Record that a resume is still working a claim."""
+    status_of(conn, claim_id)
+    run_sql(
+        conn,
+        "UPDATE claims SET resume_heard_at = :at WHERE claim_id = :id",
+        at=now(),
+        id=claim_id,
+    )
+    return {"status": "heard"}
 
 
 # The improver's rounds. The agent's service works a round and records it here;
