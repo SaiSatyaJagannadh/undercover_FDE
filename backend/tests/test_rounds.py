@@ -24,8 +24,13 @@ def client():
 
 
 def new_round(client) -> int:
-    body = {"thread_id": "round-test", "started_by": "HND-01"}
-    return client.post("/api/runs/rounds", json=body).json()["round_id"]
+    """A round started from the dashboard, which the agent takes."""
+    original = agent_service.send
+    agent_service.send = lambda payload: {"accepted": True}
+    try:
+        return client.post("/api/rounds").json()["round_id"]
+    finally:
+        agent_service.send = original
 
 
 def test_a_version_is_kept_only_when_it_improves_and_meets_the_objectives():
@@ -74,9 +79,8 @@ def test_the_estimate_scales_an_untried_model_by_the_larger_price_ratio():
     assert likely == pytest.approx(0.25)
 
 
-def test_only_a_senior_handler_starts_stops_or_decides_a_round(client, monkeypatch):
-    started = []
-    monkeypatch.setattr(agent_service, "start", started.append)
+def test_only_a_senior_handler_starts_stops_or_decides_a_round(client, agent_takes):
+    started = agent_takes
     marcus = as_handler(MARCUS)
     assert client.post("/api/rounds", headers=marcus).status_code == 403
     round_id = new_round(client)
@@ -92,25 +96,27 @@ def test_only_a_senior_handler_starts_stops_or_decides_a_round(client, monkeypat
     assert client.post("/api/rounds").status_code == 409
 
 
-def test_a_rejection_needs_a_reason_and_a_proposal(client, monkeypatch):
-    monkeypatch.setattr(
-        agent_service, "start", lambda payload: {"status": payload["operation"]}
-    )
+def test_a_rejection_needs_a_reason_and_a_proposal(client, agent_takes):
     round_id = new_round(client)
     assert client.post(f"/api/rounds/{round_id}/approve").status_code == 409
     proposal = {"kind": "change", "args": {"instructions": "New", "model": "m"}}
     client.post(f"/api/runs/rounds/{round_id}/proposal", json=proposal)
-    blank = client.post(f"/api/rounds/{round_id}/reject", json={"message": " "})
-    assert blank.status_code == 422
-    sent = client.post(f"/api/rounds/{round_id}/reject", json={"message": "Too vague"})
-    assert sent.json() == {"status": "decide_proposal"}
     page = client.get("/api/rounds").json()
-    assert page["open"] == round_id
-    assert page["current"] == 1
+    assert (page["open"], page["current"]) == (round_id, 1)
     waiting = page["rounds"][0]
     assert waiting["stage"] == "waiting_for_change"
     assert waiting["proposal"]["model_before"] == "openai/gpt-6-luna"
     assert {"kind": "added", "text": "New"} in waiting["proposal"]["changes"]
+    blank = client.post(f"/api/rounds/{round_id}/reject", json={"message": " "})
+    assert blank.status_code == 422
+    sent = client.post(f"/api/rounds/{round_id}/reject", json={"message": "Too vague"})
+    assert sent.json()["stage"] == "improving"
+    assert sent.json()["review"]["message"] == "Too vague"
+    assert agent_takes == [
+        {"operation": "carry_round_on", "round_id": round_id, "proposal_id": 1}
+    ]
+    events = client.get("/api/rounds").json()["rounds"][0]["events"]
+    assert events[-1]["text"] == "Rejected the change: Too vague"
 
 
 def test_a_stopped_round_records_nothing_more_and_rolls_back_its_version(
@@ -170,16 +176,76 @@ def test_an_evaluation_the_round_cant_afford_is_refused(client):
     assert refused.json()["detail"].startswith("Refused")
 
 
-def test_a_restart_stops_a_round_at_work_but_not_one_waiting(client):
+def quiet(table):
+    with db.connect() as conn:
+        conn.execute(text(f"UPDATE {table} SET heard_at = '2026-01-01T00:00:00'"))  # noqa: S608
+
+
+def test_a_quiet_round_at_work_is_stopped_with_its_evaluation(client, agent_takes):
     round_id = new_round(client)
-    client.post("/api/runs/stop")
-    assert client.get(f"/api/runs/rounds/{round_id}").json()["stage"] == "stopped"
+    body = {
+        "n": 5,
+        "version": 1,
+        "model": "openai/gpt-6-luna",
+        "reasoning_effort": "low",
+        "dataset": "evaluation",
+        "tiny": True,
+        "round_id": round_id,
+    }
+    run_id = client.post("/api/runs/evaluations", json=body).json()["run_id"]
+    refused = client.post("/api/dispatches", json={"n": 3, "claims": 3})
+    assert (
+        refused.json()["detail"]
+        == "An improvement round is running. Try again after it."
+    )
+    # The round's word covers its evaluation: only the round's own is heard.
+    quiet("agent_runs")
+    assert client.post("/api/dispatches", json={"n": 3, "claims": 3}).status_code == 409
+    quiet("rounds")
+    assert client.post("/api/dispatches", json={"n": 3, "claims": 3}).status_code == 200
+    state = client.get(f"/api/runs/rounds/{round_id}").json()
+    assert state["stage"] == "stopped"
+    run = client.get(f"/api/runs/{run_id}").json()
+    assert run["status"] == "stopped"
+    assert (
+        run["stopped_why"] == f"Round {round_id} stopped: The agent stopped answering"
+    )
+
+
+def test_a_round_waiting_for_a_handler_isn_t_work_going(client, agent_takes):
     waiting = new_round(client)
     proposal = {"kind": "recipe", "args": {"recipe": "Do better"}}
     client.post(f"/api/runs/rounds/{waiting}/proposal", json=proposal)
-    client.post("/api/runs/stop")
+    quiet("rounds")
+    run = client.post("/api/dispatches", json={"n": 3, "claims": 3}).json()
+    assert run["status"] == "running"
     state = client.get(f"/api/runs/rounds/{waiting}").json()
     assert state["stage"] == "waiting_for_recipe"
+    # A review is a start of work, refused while the dispatch runs.
+    refused = client.post(f"/api/rounds/{waiting}/approve")
+    assert refused.json()["detail"] == "A dispatch is running. Try again after it."
+    assert client.get(f"/api/runs/rounds/{waiting}").json()["proposal"]
+
+
+def test_a_review_the_agent_didn_t_take_is_cleared(client):
+    round_id = new_round(client)
+    proposal = {"kind": "recipe", "args": {"recipe": "Do better"}}
+    client.post(f"/api/runs/rounds/{round_id}/proposal", json=proposal)
+    refused = client.post(f"/api/rounds/{round_id}/approve")
+    assert refused.status_code == 503
+    state = client.get(f"/api/runs/rounds/{round_id}").json()
+    assert state["stage"] == "waiting_for_recipe"
+    assert state["proposal"]["args"] == {"recipe": "Do better"}
+    events = client.get("/api/rounds").json()["rounds"][0]["events"]
+    assert [event["kind"] for event in events] == ["started", "proposed"]
+
+
+def test_a_round_the_agent_didn_t_take_is_stopped(client):
+    refused = client.post("/api/rounds")
+    assert refused.status_code == 503
+    page = client.get("/api/rounds").json()
+    assert page["open"] is None
+    assert page["rounds"][0]["stage"] == "stopped"
 
 
 def test_a_rounds_evaluations_show_their_measures_once_finished(client):

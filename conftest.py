@@ -1,6 +1,6 @@
 import pytest
 
-from backend import auth, judge
+from backend import agent_service, auth, judge
 from signins import API_KEY, B_GRADE, KEY
 
 
@@ -30,3 +30,16 @@ def database(tmp_path, monkeypatch):
     monkeypatch.setenv("UNDERCOVER_API_KEY", API_KEY)
     monkeypatch.setattr(auth, "public_key", lambda _: KEY.public_key())
     monkeypatch.setattr(judge, "ask", lambda _: B_GRADE)
+
+
+@pytest.fixture
+def agent_takes(monkeypatch):
+    """The agent takes whatever the app asks it to work; lists the payloads."""
+    sent = []
+
+    def send(payload):
+        sent.append(payload)
+        return {"accepted": True}
+
+    monkeypatch.setattr(agent_service, "send", send)
+    return sent

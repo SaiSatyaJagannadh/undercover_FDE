@@ -69,7 +69,10 @@ export function RunPanel({ run }: Readonly<{ run: Run }>) {
 }
 
 function progress(run: Run): string {
-  if (run.status === "stopped") return "It stopped partway.";
+  if (run.status === "stopped")
+    return run.stopped_why
+      ? `It stopped partway: ${run.stopped_why}.`
+      : "It stopped partway.";
   if (run.status === "finished") return "Finished.";
   const done = run.claims.filter(
     (claim) => !["waiting", "in_progress"].includes(claim.status),

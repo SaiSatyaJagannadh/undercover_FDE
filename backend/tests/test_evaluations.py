@@ -1,9 +1,10 @@
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
-from backend import agent_service, db
+from backend import db
 from backend.main import app
-from signins import AGENT, as_handler, record_decision
+from signins import AGENT, as_handler, record_decision, start_dispatch
 
 SETTINGS = {
     "n": 5,
@@ -89,30 +90,34 @@ def test_nobody_can_sign_off_a_copy(client):
 def test_a_dispatch_never_carries_on_a_copy(client):
     run = evaluation(client, tiny=True)
     client.post(f"/api/claims/{run['claims'][0]['claim_id']}/start")
-    dispatch = client.post(
-        "/api/runs/dispatches", json={**SETTINGS, "claims": 25}
-    ).json()
+    client.post(f"/api/runs/{run['run_id']}/finish")
+    dispatch = start_dispatch(client)
     assert all("-E" not in claim["claim_id"] for claim in dispatch["claims"])
     assert len(dispatch["claims"]) == 25
 
 
-def test_an_evaluation_left_running_is_stopped(client):
+def test_an_evaluation_the_agent_went_quiet_on_is_stopped(client):
     run_id = evaluation(client, tiny=True)["run_id"]
-    client.post("/api/runs/stop")
-    assert client.get(f"/api/runs/{run_id}").json()["status"] == "stopped"
+    assert start_dispatch(client)["detail"] == (
+        "An evaluation is running. Try again after it."
+    )
+    with db.connect() as conn:
+        conn.execute(text("UPDATE agent_runs SET heard_at = '2026-01-01T00:00:00'"))
+    assert start_dispatch(client)["status"] == "running"
+    stopped = client.get(f"/api/runs/{run_id}").json()
+    assert stopped["stopped_why"] == "The agent stopped answering"
 
 
-def test_starting_an_evaluation_passes_the_set_to_the_service(client, monkeypatch):
-    calls = []
-
-    def send(payload):
-        calls.append(payload)
-        return {"accepted": True}
-
-    monkeypatch.setattr(agent_service, "send", send)
+def test_starting_an_evaluation_creates_it_for_the_agent(client, agent_takes):
     body = {"n": 25, "dataset": "held_out", "tiny": True}
-    assert client.post("/api/evaluations", json=body).json() == {"accepted": True}
-    assert calls == [{"operation": "start_evaluation", **body}]
+    run = client.post("/api/evaluations", json=body).json()
+    assert (run["dataset"], run["tiny"], run["n"], len(run["claims"])) == (
+        "held_out",
+        True,
+        25,
+        5,
+    )
+    assert agent_takes == [{"operation": "work_run", "run_id": run["run_id"]}]
     wrong = {**body, "dataset": "queue"}
     assert client.post("/api/evaluations", json=wrong).status_code == 422
 
@@ -188,7 +193,7 @@ def test_the_scoreboard_lists_the_newest_first(client):
     listed = client.get("/api/evaluations").json()
     assert [e["run_id"] for e in listed] == [second, first]
     assert listed[0]["measures"]["run_seconds"] is None
-    dispatch = client.post(
-        "/api/runs/dispatches", json={**SETTINGS, "claims": 25}
-    ).json()["run_id"]
+    for run_id in (first, second):
+        client.post(f"/api/runs/{run_id}/finish")
+    dispatch = start_dispatch(client)["run_id"]
     assert client.get(f"/api/evaluations/{dispatch}").status_code == 404

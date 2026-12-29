@@ -111,35 +111,30 @@ def settings(n: int, version: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def current() -> dict[str, Any]:
-    return json.loads(api.call("GET", "/api/versions/current"))
+def work_run(run_id: int) -> int:
+    """Work a dispatch's or an evaluation's claims, then finish the run, telling the
+    app every minute that it's still at it.
 
-
-def dispatch(n: int, claims: int = 25) -> int:
-    """Dispatch the first claims in progress or waiting, oldest first, n at once;
-    returns the run."""
-    body = {**settings(n, current()), "claims": claims}
-    run = json.loads(api.call("POST", "/api/runs/dispatches", body))
-    work(run["run_id"], n)
-    api.call("POST", f"/api/runs/{run['run_id']}/finish")
-    return run["run_id"]
+    Nobody signs off an evaluation's copy, so an approval held for sign-off counts
+    as finished and its saved progress is cleared.
+    """
+    run = json.loads(api.call("GET", f"/api/runs/{run_id}"))
+    with api.heartbeat(f"/api/runs/{run_id}/heard"):
+        work(run_id, run["n"])
+    if run["kind"] == "evaluation":
+        for claim in run["claims"]:
+            main.forget(claim["claim_id"])
+    api.call("POST", f"/api/runs/{run_id}/finish")
+    return run_id
 
 
 def evaluate(
-    n: int,
-    dataset: str,
-    tiny: bool,
-    version: dict[str, Any] | None = None,
-    round_id: int | None = None,
+    n: int, dataset: str, tiny: bool, version: dict[str, Any], round_id: int
 ) -> int | str:
-    """Work copies of a labelled set, n at once, on a version (the current one by
-    default); returns the evaluation, or the backend's refusal.
-
-    Nobody signs off a copy, so an approval held for sign-off counts as finished
-    and its saved progress is cleared.
-    """
+    """Work copies of a labelled set for an improvement round, n at once, on a
+    version; returns the evaluation, or the backend's refusal."""
     body = {
-        **settings(n, version or current()),
+        **settings(n, version),
         "dataset": dataset,
         "tiny": tiny,
         "round_id": round_id,
@@ -147,9 +142,4 @@ def evaluate(
     created = api.call("POST", "/api/runs/evaluations", body)
     if created.startswith("Refused"):
         return created
-    run = json.loads(created)
-    work(run["run_id"], n)
-    for claim in run["claims"]:
-        main.forget(claim["claim_id"])
-    api.call("POST", f"/api/runs/{run['run_id']}/finish")
-    return run["run_id"]
+    return work_run(json.loads(created)["run_id"])

@@ -4,7 +4,7 @@ from langchain_core.messages import AIMessage
 from sqlalchemy import text
 
 from agent import improver, improver_api, main
-from agent.tests.conftest import ClaimModel, stub, tool_call
+from agent.tests.conftest import ClaimModel, new_round, review, stub, tool_call
 from backend import db
 from backend.main import app
 
@@ -39,6 +39,7 @@ def state(round_id):
 
 
 def test_a_round_waits_for_each_approval_then_decides_by_the_rule(rounds):
+    api = rounds
     model = stub(
         tool_call("read_results", {}),
         tool_call("propose_change", CHANGE),
@@ -46,14 +47,16 @@ def test_a_round_waits_for_each_approval_then_decides_by_the_rule(rounds):
         tool_call("propose_recipe", {"recipe": "Look at exclusions", "reason": "R"}),
         AIMessage(content="Done."),
     )
-    round_id = improver.start("HND-01", model)
+    round_id = new_round(api)
+    improver.work(round_id, model)
     waiting = state(round_id)
     assert waiting["stage"] == "waiting_for_change"
     assert waiting["proposal"]["args"]["instructions"] == CHANGE["instructions"]
     # The current version's first evaluations: one on each set, then another.
     assert waiting["base_runs"] == {"evaluation": 1, "held_out": 2}
 
-    improver.decide(round_id, "approve", "", "HND-01", model)
+    review(api, round_id)
+    improver.carry_on(round_id, model)
     recipe = state(round_id)
     assert recipe["stage"] == "waiting_for_recipe"
     assert recipe["version_tried"] == 2
@@ -61,7 +64,8 @@ def test_a_round_waits_for_each_approval_then_decides_by_the_rule(rounds):
     assert recipe["verdict"] == "rolled_back"
     assert recipe["why"] == "it missed the objectives on accuracy"
 
-    improver.decide(round_id, "approve", "", "HND-01", model)
+    review(api, round_id)
+    improver.carry_on(round_id, model)
     done = state(round_id)
     assert done["stage"] == "finished"
     page = rounds.get("/api/rounds").json()
@@ -80,11 +84,13 @@ def test_a_round_waits_for_each_approval_then_decides_by_the_rule(rounds):
 
 
 def test_a_proposal_outside_the_models_allowed_goes_back_to_the_improver(proposing):
+    api = proposing
     model = stub(
         tool_call("propose_change", {**CHANGE, "model": "openai/gpt-6-sol"}),
         AIMessage(content="I'll stop here."),
     )
-    round_id = improver.start("HND-01", model)
+    round_id = new_round(api)
+    improver.work(round_id, model)
     done = state(round_id)
     assert done["stage"] == "finished"
     assert done["version_tried"] is None
@@ -92,12 +98,15 @@ def test_a_proposal_outside_the_models_allowed_goes_back_to_the_improver(proposi
 
 
 def test_a_rejection_reaches_the_improver_with_its_reason(proposing):
+    api = proposing
     model = stub(
         tool_call("propose_change", CHANGE),
         AIMessage(content="Understood."),
     )
-    round_id = improver.start("HND-01", model)
-    improver.decide(round_id, "reject", "Name no claim", "HND-01", model)
+    round_id = new_round(api)
+    improver.work(round_id, model)
+    review(api, round_id, "reject", "Name no claim")
+    improver.carry_on(round_id, model)
     done = state(round_id)
     assert done["stage"] == "finished"
     assert done["version_tried"] is None
@@ -109,7 +118,7 @@ def test_a_failure_stops_the_round_rather_than_leave_it_open(rounds):
     def broken(*args):
         raise RuntimeError("the database went away")
 
-    found = improver_api.create_round("round-broken", "HND-01")
-    improver.safely(found["round_id"], broken)
-    stopped = state(found["round_id"])
+    round_id = new_round(rounds)
+    improver.safely(round_id, broken)
+    stopped = state(round_id)
     assert stopped["stage"] == "stopped"

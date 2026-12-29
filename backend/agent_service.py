@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import boto3
@@ -101,11 +102,14 @@ def send(payload: dict[str, Any]) -> dict[str, Any]:
     return answer
 
 
-def start(payload: dict[str, Any]) -> dict[str, Any]:
-    """Ask the agent to take some work, passing on a refusal as a 409."""
+def start(payload: dict[str, Any], undo: Callable[[str], None]) -> None:
+    """Ask the agent to work what the app has started. When it didn't take the work,
+    undo it, with the reason, and pass the refusal on; when it may have, change
+    nothing and tell the handler to reload."""
     try:
-        return send(payload)
+        send(payload)
     except NotTaken as error:
+        undo(error.reason)
         raise HTTPException(409 if error.refused else 503, error.reason) from error
     except MaybeTaken as error:
         raise HTTPException(504, UNSURE) from error

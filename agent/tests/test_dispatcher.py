@@ -9,7 +9,7 @@ from langgraph.types import RetryPolicy
 from sqlalchemy import bindparam, text
 
 from agent import dispatcher, main
-from agent.tests.conftest import ClaimModel
+from agent.tests.conftest import ClaimModel, dispatch, started
 from backend import db
 from signins import as_handler
 
@@ -64,7 +64,7 @@ def test_never_more_than_n_at_once(api, monkeypatch):
     monkeypatch.setattr(main, "work_claim", counting)
     monkeypatch.setattr(main, "read_claim", lambda claim_id: {"status": "decided"})
     only("CLM-1001", "CLM-1002", "CLM-1003", "CLM-1004", "CLM-1005", "CLM-1006")
-    run_id = dispatcher.dispatch(2)
+    run_id = dispatch(api, 2)
     assert most == 2
     assert sorted(worked) == [f"CLM-100{n}" for n in range(1, 7)]
     run = api.get(f"/api/runs/{run_id}").json()
@@ -85,7 +85,7 @@ class RateLimitedOnce(ClaimModel):
 def test_a_rate_limit_carries_on_as_the_same_attempt(quick, monkeypatch):
     monkeypatch.setattr(main, "model", lambda _: RateLimitedOnce())
     only("CLM-1001")
-    dispatcher.dispatch(3)
+    dispatch(quick, 3)
     worked = claim(quick, "CLM-1001")
     assert worked["status"] == "decided"
     assert worked["attempts"] == 1
@@ -104,7 +104,7 @@ class AlwaysRateLimited(ClaimModel):
 def test_a_claim_still_rate_limited_stays_in_progress(quick, monkeypatch):
     monkeypatch.setattr(main, "model", lambda _: AlwaysRateLimited())
     only("CLM-1001", "CLM-1002")
-    run_id = dispatcher.dispatch(2)
+    run_id = dispatch(quick, 2)
     stuck = claim(quick, "CLM-1001")
     assert stuck["status"] == "in_progress"
     assert stuck["attempts"] == 1
@@ -112,7 +112,7 @@ def test_a_claim_still_rate_limited_stays_in_progress(quick, monkeypatch):
     assert quick.get(f"/api/runs/{run_id}").json()["status"] == "finished"
     # The next dispatch carries it on, as the same attempt.
     monkeypatch.setattr(main, "model", lambda _: ClaimModel())
-    dispatcher.dispatch(2)
+    dispatch(quick, 2)
     assert claim(quick, "CLM-1001")["status"] == "decided"
     assert claim(quick, "CLM-1001")["attempts"] == 1
 
@@ -132,7 +132,7 @@ def test_a_failed_claim_is_tried_again_in_the_same_dispatch(quick, monkeypatch):
     BrokenFirstTime.broken.clear()
     monkeypatch.setattr(main, "model", lambda _: BrokenFirstTime())
     only("CLM-1001")
-    dispatcher.dispatch(1)
+    dispatch(quick, 1)
     worked = claim(quick, "CLM-1001")
     assert worked["status"] == "decided"
     assert worked["attempts"] == 2
@@ -142,7 +142,7 @@ def test_a_claim_that_fails_twice_is_left_for_a_handler(quick, monkeypatch):
     BrokenFirstTime.broken.clear()
     monkeypatch.setattr(main, "model", lambda _: BrokenFirstTime(limit=2))
     only("CLM-1001", "CLM-1002")
-    dispatcher.dispatch(2)
+    dispatch(quick, 2)
     assert claim(quick, "CLM-1001")["status"] == "needs_handler"
     assert claim(quick, "CLM-1002")["status"] == "needs_handler"
 
@@ -152,7 +152,7 @@ def test_a_dispatch_carries_on_and_skips_a_claim_being_resumed(quick):
     quick.post("/api/claims/CLM-1002/start")
     quick.post("/api/claims/CLM-1003/start")
     with main.hold("CLM-1003"):
-        run_id = dispatcher.dispatch(3)
+        run_id = dispatch(quick, 3)
     run = quick.get(f"/api/runs/{run_id}").json()
     assert sorted(c["claim_id"] for c in run["claims"]) == [
         "CLM-1001",
@@ -167,8 +167,7 @@ def test_a_dispatch_carries_on_and_skips_a_claim_being_resumed(quick):
 
 def test_a_stopped_dispatch_starts_no_new_claim(quick):
     only("CLM-1001", "CLM-1002")
-    settings = {**dispatcher.settings(2, dispatcher.current()), "claims": 25}
-    run = quick.post("/api/runs/dispatches", json=settings).json()
+    run = started(quick, "/api/dispatches", {"n": 2, "claims": 25}).json()
     stopped = quick.post("/api/dispatches/stop", headers=as_handler())
     assert stopped.json() == {"stopped": 1}
     dispatcher.work(run["run_id"], 2)
@@ -184,7 +183,9 @@ def test_work_claim_skips_a_claim_already_held(api):
 def test_an_evaluation_leaves_the_queue_and_clears_held_progress(quick, monkeypatch):
     queue = quick.get("/api/claims").json()
     monkeypatch.setattr(main, "model", lambda _: ClaimModel(payout=1250.0))
-    run_id = dispatcher.evaluate(5, "evaluation", True)
+    body = {"n": 5, "dataset": "evaluation", "tiny": True}
+    run_id = started(quick, "/api/evaluations", body).json()["run_id"]
+    dispatcher.work_run(run_id)
     assert quick.get("/api/claims").json() == queue
     run = quick.get(f"/api/runs/{run_id}").json()
     assert run["status"] == "finished"

@@ -3,7 +3,8 @@
 import json
 import os
 import secrets
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -111,11 +112,6 @@ WORKING = ("first_evaluations", "improving", "evaluating", "verdict")
 OPEN = (*WORKING, "waiting_for_change", "waiting_for_recipe")
 
 
-class RoundStart(BaseModel):
-    thread_id: str
-    started_by: str = Field(description="The handler's id")
-
-
 class RoundStage(BaseModel):
     stage: Stage
     evaluations_done: int = Field(ge=0, le=3)
@@ -126,10 +122,8 @@ class Proposal(BaseModel):
     args: dict[str, Any] = Field(description="The improver's tool call arguments")
 
 
-class RoundDecision(BaseModel):
-    decision: Literal["approve", "reject"]
-    message: str = Field(description="A rejection's reason, or empty")
-    handler_id: str
+class StopWhy(BaseModel):
+    why: str = Field(max_length=300, description="Why the run stopped")
 
 
 class HandlerDecision(BaseModel):
@@ -205,6 +199,80 @@ def ago(minutes: int) -> str:
     return (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(
         timespec="seconds"
     )
+
+
+QUIET = "The agent stopped answering"
+
+
+def nothing_going(conn: Connection) -> None:
+    """Refuse with a 409 naming what's going, if a dispatch, an evaluation or a
+    round at work is. First take the one row of work_slot, so a second start at
+    the same moment waits for this transaction; then mark stopped any work the
+    agent hasn't spoken of for five minutes, so new work can go ahead."""
+    run_sql(conn, "UPDATE work_slot SET slot_id = 1 WHERE slot_id = 1")
+    quiet = ago(QUIET_MINUTES)
+    run_sql(
+        conn,
+        "UPDATE agent_runs SET status = 'stopped', stopped_why = :why,"
+        " finished_at = :at WHERE status = 'running' AND round_id IS NULL"
+        " AND (heard_at IS NULL OR heard_at < :quiet)",
+        why=QUIET,
+        at=now(),
+        quiet=quiet,
+    )
+    for found in rows(
+        conn,
+        f"SELECT round_id FROM rounds WHERE stage IN {WORKING}"  # noqa: S608
+        " AND (heard_at IS NULL OR heard_at < :quiet)",
+        quiet=quiet,
+    ):
+        end_round(conn, found["round_id"], "stopped", QUIET)
+    running = one(
+        conn,
+        "SELECT kind FROM agent_runs WHERE status = 'running' AND round_id IS NULL",
+    )
+    what = None
+    if running:
+        what = "A dispatch" if running["kind"] == "dispatch" else "An evaluation"
+    elif one(conn, f"SELECT round_id FROM rounds WHERE stage IN {WORKING}"):  # noqa: S608
+        what = "An improvement round"
+    if what:
+        raise HTTPException(409, f"{what} is running. Try again after it.")
+
+
+def run_settings(conn: Connection, n: int) -> dict[str, Any]:
+    """A new run's settings: the current version's model and reasoning effort, or
+    MODEL_NAME's model at default."""
+    version = one(
+        conn,
+        "SELECT version, model, reasoning_effort FROM config_versions"
+        " WHERE version = :v",
+        v=current_version(conn),
+    )
+    name = os.getenv("MODEL_NAME")
+    chosen = {"model": name, "reasoning_effort": "default"} if name else {}
+    return {"n": n, **(version or {}), **chosen}
+
+
+def stop_run(conn: Connection, run_id: int, why: str) -> None:
+    run_sql(
+        conn,
+        "UPDATE agent_runs SET status = 'stopped', stopped_why = :why,"
+        " finished_at = :at WHERE run_id = :id AND status = 'running'",
+        why=why,
+        at=now(),
+        id=run_id,
+    )
+
+
+def undo_run(run_id: int) -> Callable[[str], None]:
+    """What the app does when the agent didn't take a run: mark it stopped."""
+
+    def undo(why: str) -> None:
+        with db.connect() as conn:
+            stop_run(conn, run_id, why)
+
+    return undo
 
 
 @asynccontextmanager
@@ -687,9 +755,9 @@ def new_run(conn: Connection, run: dict[str, Any]) -> int:
     return conn.execute(
         text(
             "INSERT INTO agent_runs (kind, n, dataset, tiny, version, model,"
-            " reasoning_effort, round_id, status, started_at) VALUES (:kind, :n,"
-            " :dataset, :tiny, :version, :model, :reasoning_effort, :round_id,"
-            " 'running', :at) RETURNING run_id"
+            " reasoning_effort, round_id, status, started_at, heard_at) VALUES"
+            " (:kind, :n, :dataset, :tiny, :version, :model, :reasoning_effort,"
+            " :round_id, 'running', :at, :at) RETURNING run_id"
         ),
         # Postgres keeps tiny as an integer and refuses a boolean.
         {"at": now(), **run, "tiny": int(run["tiny"])},
@@ -713,17 +781,24 @@ def add_run_claims(conn: Connection, run_id: int, claims: list[str]) -> None:
 
 @app.post("/api/dispatches", operation_id="start_dispatch")
 def start_dispatch(start: DispatchStart, _: Handler) -> dict[str, Any]:
-    """Ask the agent's service to dispatch the queue with N claim agents at once."""
-    return agent_service.start({"operation": "start_dispatch", **start.model_dump()})
+    """Create a dispatch of the queue, N claim agents at once, for the agent to work."""
+    with db.connect() as conn:
+        nothing_going(conn)
+        settings = DispatchSettings(**run_settings(conn, start.n), claims=start.claims)
+        run = new_dispatch(conn, settings)
+    work = {"operation": "work_run", "run_id": run["run_id"]}
+    agent_service.start(work, undo_run(run["run_id"]))
+    return run
 
 
 @app.post("/api/dispatches/stop", operation_id="stop_dispatch")
-def stop_dispatch(conn: Conn, _: Handler) -> dict[str, int]:
+def stop_dispatch(conn: Conn, handler: Handler) -> dict[str, int]:
     """Stop the running dispatch: no new claim starts, claims in hand finish."""
     stopped = run_sql(
         conn,
-        "UPDATE agent_runs SET status = 'stopped', finished_at = :at"
-        " WHERE kind = 'dispatch' AND status = 'running'",
+        "UPDATE agent_runs SET status = 'stopped', stopped_why = :why,"
+        " finished_at = :at WHERE kind = 'dispatch' AND status = 'running'",
+        why=f"Stopped by {handler['name']}",
         at=now(),
     )
     return {"stopped": stopped}
@@ -770,8 +845,19 @@ def reset_claims(reset: ClaimsReset, conn: Conn, _: Handler) -> dict[str, int]:
 
 @app.post("/api/evaluations", operation_id="start_evaluation")
 def start_evaluation(start: EvaluationStart, _: Handler) -> dict[str, Any]:
-    """Ask the agent's service to evaluate a labelled set with N claim agents."""
-    return agent_service.start({"operation": "start_evaluation", **start.model_dump()})
+    """Create an evaluation of a labelled set, N claim agents at once, for the agent."""
+    with db.connect() as conn:
+        nothing_going(conn)
+        settings = EvaluationSettings(
+            **run_settings(conn, start.n),
+            dataset=start.dataset,
+            tiny=start.tiny,
+            round_id=None,
+        )
+        run = create_evaluation(settings, conn)
+    work = {"operation": "work_run", "run_id": run["run_id"]}
+    agent_service.start(work, undo_run(run["run_id"]))
+    return run
 
 
 @app.get("/api/evaluations", operation_id="list_evaluations", dependencies=SIGNED_IN)
@@ -886,8 +972,7 @@ def summarize(claims: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-@app.post("/api/runs/dispatches", operation_id="create_dispatch", dependencies=AGENT)
-def create_dispatch(settings: DispatchSettings, conn: Conn) -> dict[str, Any]:
+def new_dispatch(conn: Connection, settings: DispatchSettings) -> dict[str, Any]:
     """Create a dispatch of the first claims in progress or waiting, oldest first."""
     # A claim in progress that a resume has spoken for in the last five minutes is
     # the resume's.
@@ -1034,25 +1119,27 @@ def grade_evaluation(conn: Connection, run: dict[str, Any]) -> None:
         )
 
 
-@app.post("/api/runs/stop", operation_id="stop_runs", dependencies=AGENT)
-def stop_runs(conn: Conn) -> dict[str, int]:
-    """Mark every run left running as stopped, and every round at work: a restart.
+@app.post("/api/runs/{run_id}/stop", operation_id="stop_failed_run", dependencies=AGENT)
+def stop_failed_run(run_id: int, stop: StopWhy, conn: Conn) -> dict[str, str]:
+    """Mark a running run stopped, saying why: the agent's work on it failed."""
+    run_row(conn, run_id)
+    stop_run(conn, run_id, stop.why)
+    return {"status": run_row(conn, run_id)["status"]}
 
-    A round waiting for a handler survives a restart.
-    """
-    stopped = run_sql(
+
+@app.post(
+    "/api/runs/{run_id}/heard", operation_id="record_run_heard", dependencies=AGENT
+)
+def record_run_heard(run_id: int, conn: Conn) -> dict[str, str]:
+    """Record that the agent is still working a run."""
+    run_row(conn, run_id)
+    run_sql(
         conn,
-        "UPDATE agent_runs SET status = 'stopped', finished_at = :at"
-        " WHERE status = 'running'",
+        "UPDATE agent_runs SET heard_at = :at WHERE run_id = :id",
         at=now(),
+        id=run_id,
     )
-    for found in rows(
-        conn,
-        "SELECT round_id FROM rounds WHERE stage IN"
-        " ('first_evaluations', 'improving', 'evaluating', 'verdict')",
-    ):
-        end_round(conn, found["round_id"], "stopped", "The agent's service restarted")
-    return {"stopped": stopped}
+    return {"status": "heard"}
 
 
 @app.post(
@@ -1376,7 +1463,7 @@ def record_resume_heard(claim_id: str, conn: Conn) -> dict[str, str]:
 # The improver's rounds. The agent's service works a round and records it here;
 # handlers start, stop, approve and reject from the dashboard.
 
-ROUND_JSON = ("settings", "before", "after", "proposal")
+ROUND_JSON = ("settings", "before", "after", "proposal", "review")
 
 
 def round_row(conn: Connection, round_id: int) -> dict[str, Any]:
@@ -1538,6 +1625,15 @@ def end_round(conn: Connection, round_id: int, status: str, why: str) -> None:
         at=now(),
         id=round_id,
     )
+    if status == "stopped":
+        run_sql(
+            conn,
+            "UPDATE agent_runs SET status = 'stopped', stopped_why = :why,"
+            " finished_at = :at WHERE round_id = :id AND status = 'running'",
+            why=f"Round {round_id} stopped: {why}"[:300],
+            at=now(),
+            id=round_id,
+        )
     add_event(conn, round_id, status, why, None)
 
 
@@ -1645,14 +1741,12 @@ def get_improver_view(round_id: int, conn: Conn) -> dict[str, Any]:
     }
 
 
-@app.post("/api/runs/rounds", operation_id="create_round", dependencies=AGENT)
-def create_round(start: RoundStart, conn: Conn) -> dict[str, Any]:
-    """Create a round, working to the settings and recipe as they stand now."""
+def new_round(conn: Connection, started_by: str) -> dict[str, Any]:
+    """Create a round, working to the settings and recipe as they stand now, on a
+    new thread, so a reseed never meets an old round's saves."""
     still_open = one(
         conn,
-        "SELECT round_id FROM rounds WHERE stage IN"
-        " ('first_evaluations', 'improving', 'waiting_for_change', 'evaluating',"
-        " 'verdict', 'waiting_for_recipe')",
+        f"SELECT round_id FROM rounds WHERE stage IN {OPEN}",  # noqa: S608
     )
     if still_open:
         raise HTTPException(409, f"Round {still_open['round_id']} is still open")
@@ -1660,20 +1754,20 @@ def create_round(start: RoundStart, conn: Conn) -> dict[str, Any]:
     round_id = conn.execute(
         text(
             "INSERT INTO rounds (thread_id, stage, evaluations_done, recipe_version,"
-            " base_version, settings, improver_cost, started_by, started_at)"
-            " VALUES (:thread, 'first_evaluations', 0, :recipe, :base, :settings, 0,"
-            " :by, :at) RETURNING round_id"
+            " base_version, settings, improver_cost, started_by, started_at,"
+            " heard_at) VALUES (:thread, 'first_evaluations', 0, :recipe, :base,"
+            " :settings, 0, :by, :at, :at) RETURNING round_id"
         ),
         {
-            "thread": start.thread_id,
+            "thread": f"round-{uuid.uuid4().hex}",
             "recipe": recipe,
             "base": current_version(conn),
             "settings": json.dumps(settings_of(conn)),
-            "by": start.started_by,
+            "by": started_by,
             "at": now(),
         },
     ).scalar_one()
-    add_event(conn, round_id, "started", "Started the round", start.started_by)
+    add_event(conn, round_id, "started", "Started the round", started_by)
     return get_round_state(round_id, conn)
 
 
@@ -1728,11 +1822,18 @@ def record_proposal(round_id: int, proposal: Proposal, conn: Conn) -> dict[str, 
     """Record a proposal from the improver, which waits for a handler."""
     open_round(conn, round_id)
     stage = "waiting_for_change" if proposal.kind == "change" else "waiting_for_recipe"
+    made = conn.execute(
+        text(
+            "SELECT COUNT(*) FROM round_events WHERE round_id = :id"
+            " AND kind = 'proposed'"
+        ),
+        {"id": round_id},
+    ).scalar_one()
     run_sql(
         conn,
         "UPDATE rounds SET stage = :stage, proposal = :proposal WHERE round_id = :id",
         stage=stage,
-        proposal=json.dumps(proposal.model_dump()),
+        proposal=json.dumps({**proposal.model_dump(), "proposal_id": made + 1}),
         id=round_id,
     )
     what = "a change" if proposal.kind == "change" else "a new recipe"
@@ -1740,29 +1841,85 @@ def record_proposal(round_id: int, proposal: Proposal, conn: Conn) -> dict[str, 
     return get_round_state(round_id, conn)
 
 
-@app.post(
-    "/api/runs/rounds/{round_id}/decision",
-    operation_id="record_round_decision",
-    dependencies=AGENT,
-)
-def record_round_decision(
-    round_id: int, decision: RoundDecision, conn: Conn
-) -> dict[str, Any]:
-    """Record a handler's approval or rejection of the proposal waiting."""
+def record_review(
+    conn: Connection, round_id: int, decision: str, message: str, handler_id: str
+) -> int:
+    """Record a handler's approval or rejection of the proposal waiting, which the
+    agent carries the round on from; returns the proposal's id."""
     found = open_round(conn, round_id)
-    if found["proposal"] is None:
+    proposal = found["proposal"]
+    if proposal is None:
         raise HTTPException(409, f"Round {round_id} has no proposal waiting")
-    kind = "change" if found["proposal"]["kind"] == "change" else "recipe"
+    kind = "change" if proposal["kind"] == "change" else "recipe"
     words = f"Approved the {kind}"
-    if decision.decision == "reject":
-        words = f"Rejected the {kind}: {decision.message}"
+    if decision == "reject":
+        words = f"Rejected the {kind}: {message}"
+    review = {
+        "proposal_id": proposal["proposal_id"],
+        "decision": decision,
+        "message": message,
+        "handler_id": handler_id,
+        "proposal": proposal,
+    }
     run_sql(
         conn,
-        "UPDATE rounds SET stage = 'improving', proposal = NULL WHERE round_id = :id",
+        "UPDATE rounds SET stage = 'improving', proposal = NULL, review = :review,"
+        " heard_at = :at WHERE round_id = :id AND proposal IS NOT NULL",
+        review=json.dumps(review),
+        at=now(),
         id=round_id,
     )
-    add_event(conn, round_id, decision.decision, words, decision.handler_id)
-    return get_round_state(round_id, conn)
+    add_event(conn, round_id, decision, words, handler_id)
+    return proposal["proposal_id"]
+
+
+def undo_review(round_id: int) -> Callable[[str], None]:
+    """What the app does when the agent didn't take a review: clear it, so the
+    proposal waits for a review again."""
+
+    def undo(_: str) -> None:
+        with db.connect() as conn:
+            found = round_row(conn, round_id)
+            review = found["review"]
+            if found["stage"] != "improving" or review is None:
+                return
+            proposal = review["proposal"]
+            stage = "waiting_for_change"
+            if proposal["kind"] != "change":
+                stage = "waiting_for_recipe"
+            run_sql(
+                conn,
+                "UPDATE rounds SET stage = :stage, proposal = :proposal,"
+                " review = NULL WHERE round_id = :id",
+                stage=stage,
+                proposal=json.dumps(proposal),
+                id=round_id,
+            )
+            run_sql(
+                conn,
+                "DELETE FROM round_events WHERE event_id = (SELECT MAX(event_id)"
+                " FROM round_events WHERE round_id = :id)",
+                id=round_id,
+            )
+
+    return undo
+
+
+@app.post(
+    "/api/runs/rounds/{round_id}/heard",
+    operation_id="record_round_heard",
+    dependencies=AGENT,
+)
+def record_round_heard(round_id: int, conn: Conn) -> dict[str, str]:
+    """Record that the agent is still working a round and its evaluation."""
+    round_row(conn, round_id)
+    run_sql(
+        conn,
+        "UPDATE rounds SET heard_at = :at WHERE round_id = :id",
+        at=now(),
+        id=round_id,
+    )
+    return {"status": "heard"}
 
 
 @app.post(
@@ -2023,15 +2180,20 @@ def list_recipes(conn: Conn) -> list[dict[str, Any]]:
 
 
 @app.post("/api/rounds", operation_id="start_round")
-def start_round(handler: Handler, conn: Conn) -> dict[str, Any]:
-    """Ask the agent's service to start an improvement round."""
+def start_round(handler: Handler) -> dict[str, Any]:
+    """Create an improvement round for the agent to work."""
     senior(handler, "start a round")
-    still_open = list_rounds(conn)["open"]
-    if still_open:
-        raise HTTPException(409, f"Round {still_open} is still open")
-    return agent_service.start(
-        {"operation": "start_round", "handler_id": handler["handler_id"]}
-    )
+    with db.connect() as conn:
+        nothing_going(conn)
+        created = new_round(conn, handler["handler_id"])
+    round_id = created["round_id"]
+
+    def undo(why: str) -> None:
+        with db.connect() as conn:
+            end_round(conn, round_id, "stopped", why)
+
+    agent_service.start({"operation": "work_round", "round_id": round_id}, undo)
+    return created
 
 
 @app.post("/api/rounds/{round_id}/stop", operation_id="stop_round")
@@ -2044,41 +2206,40 @@ def stop_round(round_id: int, handler: Handler, conn: Conn) -> dict[str, Any]:
 
 
 def decide(
-    conn: Connection,
-    round_id: int,
-    handler: dict[str, Any],
-    decision: str,
-    message: str,
+    round_id: int, handler: dict[str, Any], decision: str, message: str
 ) -> dict[str, Any]:
-    """Pass a handler's decision to the agent's service, which records it."""
+    """Record a handler's review of the proposal waiting, for the agent to carry
+    the round on from."""
     senior(handler, "approve or reject the improver's proposals")
-    if open_round(conn, round_id)["proposal"] is None:
-        raise HTTPException(409, f"Round {round_id} has no proposal waiting")
-    return agent_service.start(
-        {
-            "operation": "decide_proposal",
-            "round_id": round_id,
-            "decision": decision,
-            "message": message,
-            "handler_id": handler["handler_id"],
-        }
-    )
+    with db.connect() as conn:
+        nothing_going(conn)
+        proposal_id = record_review(
+            conn, round_id, decision, message, handler["handler_id"]
+        )
+    carry_on = {
+        "operation": "carry_round_on",
+        "round_id": round_id,
+        "proposal_id": proposal_id,
+    }
+    agent_service.start(carry_on, undo_review(round_id))
+    with db.connect() as conn:
+        return get_round_state(round_id, conn)
 
 
 @app.post("/api/rounds/{round_id}/approve", operation_id="approve_proposal")
-def approve_proposal(round_id: int, handler: Handler, conn: Conn) -> dict[str, Any]:
+def approve_proposal(round_id: int, handler: Handler) -> dict[str, Any]:
     """Approve the improver's proposal waiting in a round."""
-    return decide(conn, round_id, handler, "approve", "")
+    return decide(round_id, handler, "approve", "")
 
 
 @app.post("/api/rounds/{round_id}/reject", operation_id="reject_proposal")
 def reject_proposal(
-    round_id: int, rejection: HandlerDecision, handler: Handler, conn: Conn
+    round_id: int, rejection: HandlerDecision, handler: Handler
 ) -> dict[str, Any]:
     """Reject the improver's proposal, with a reason the improver reads."""
     if not rejection.message.strip():
         raise HTTPException(422, "Say why, so the improver can do better")
-    return decide(conn, round_id, handler, "reject", rejection.message)
+    return decide(round_id, handler, "reject", rejection.message)
 
 
 # Last, so every API route matches first.

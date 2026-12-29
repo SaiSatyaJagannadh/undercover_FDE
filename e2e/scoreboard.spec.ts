@@ -1,7 +1,7 @@
-import { expect, recordDecision, test } from "./fixtures";
+import { asHandler, expect, recordDecision, test } from "./fixtures";
 import { E2E_AGENT, E2E_BACKEND } from "../playwright.config";
 
-test("starting an evaluation reaches the agent's service with the set", async ({
+test("starting an evaluation creates it and asks the agent to work it", async ({
   page,
   request,
 }) => {
@@ -11,10 +11,20 @@ test("starting an evaluation reaches the agent's service with the set", async ({
   await page.getByLabel("Only its five tiny claims").check();
   await page.getByRole("button", { name: "Start an evaluation" }).click();
   await expect(page.getByText("Started.")).toBeVisible();
+  const listed = await request.get(`${E2E_BACKEND}/api/evaluations`, {
+    headers: await asHandler(request),
+  });
+  const [run] = (await listed.json()) as {
+    run_id: number;
+    dataset: string;
+    tiny: boolean;
+  }[];
+  expect([run.dataset, run.tiny]).toEqual(["held_out", true]);
   const calls = await request.get(`${E2E_AGENT}/calls`);
   expect(await calls.json()).toContain(
-    '{"operation":"start_evaluation","n":5,"dataset":"held_out","tiny":true}',
+    `{"operation":"work_run","run_id":${String(run.run_id)}}`,
   );
+  await request.post(`${E2E_BACKEND}/api/runs/${String(run.run_id)}/finish`);
 });
 
 test("the scoreboard shows an evaluation played out through the API", async ({

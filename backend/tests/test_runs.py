@@ -1,9 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
-from backend import agent_service
+from backend import agent_service, db
 from backend.main import app
-from signins import AGENT, as_handler, record_decision
+from signins import AGENT, as_handler, record_decision, start_dispatch
 
 
 @pytest.fixture
@@ -75,7 +78,7 @@ def test_a_dispatch_lists_claims_in_progress_and_waiting_oldest_first(client):
             "policy_section": "9",
         },
     )
-    run = client.post("/api/runs/dispatches", json=SETTINGS).json()
+    run = start_dispatch(client)
     ids = [claim["claim_id"] for claim in run["claims"]]
     assert "CLM-1002" in ids
     assert "CLM-1003" not in ids
@@ -84,9 +87,10 @@ def test_a_dispatch_lists_claims_in_progress_and_waiting_oldest_first(client):
         client.get(f"/api/claims/{claim_id}").json()["submitted_on"] for claim_id in ids
     ]
     assert submitted == sorted(submitted)
-    six = client.post("/api/runs/dispatches", json={**SETTINGS, "claims": 6}).json()
-    assert [claim["claim_id"] for claim in six["claims"]] == ids[:6]
     assert run["status"] == "running"
+    client.post(f"/api/runs/{run['run_id']}/finish")
+    six = start_dispatch(client, claims=6)
+    assert [claim["claim_id"] for claim in six["claims"]] == ids[:6]
     assert run["kind"] == "dispatch"
     assert (run["n"], run["model"], run["reasoning_effort"]) == (
         3,
@@ -96,13 +100,14 @@ def test_a_dispatch_lists_claims_in_progress_and_waiting_oldest_first(client):
 
 
 def test_a_run_finishes_and_a_running_one_can_be_stopped(client):
-    first = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    first = start_dispatch(client)["run_id"]
     client.post(f"/api/runs/{first}/finish")
-    second = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
-    assert client.post("/api/runs/stop").json() == {"stopped": 1}
+    second = start_dispatch(client)["run_id"]
+    failed = client.post(f"/api/runs/{second}/stop", json={"why": "KeyError: 'x'"})
+    assert failed.json() == {"status": "stopped"}
     assert client.get(f"/api/runs/{first}").json()["status"] == "finished"
     stopped = client.get(f"/api/runs/{second}").json()
-    assert stopped["status"] == "stopped"
+    assert (stopped["status"], stopped["stopped_why"]) == ("stopped", "KeyError: 'x'")
     assert stopped["finished_at"]
     # Finishing a run that was stopped leaves it stopped.
     client.post(f"/api/runs/{second}/finish")
@@ -112,8 +117,9 @@ def test_a_run_finishes_and_a_running_one_can_be_stopped(client):
 def test_an_unknown_run(client):
     assert client.get("/api/runs/99").status_code == 404
     assert client.post("/api/runs/99/finish").status_code == 404
-    too_many = {**SETTINGS, "n": 26}
-    assert client.post("/api/runs/dispatches", json=too_many).status_code == 422
+    assert client.post("/api/runs/99/heard").status_code == 404
+    too_many = {"n": 26, "claims": 3}
+    assert client.post("/api/dispatches", json=too_many).status_code == 422
 
 
 def usage(client, claim_id, run_id, cost, seconds):
@@ -132,13 +138,13 @@ def usage(client, claim_id, run_id, cost, seconds):
 
 
 def test_each_run_has_its_own_cost_and_time(client):
-    first = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    first = start_dispatch(client)["run_id"]
     usage(client, "CLM-1001", first, 0.01, 30)
     # A failed attempt's calls count too.
     usage(client, "CLM-1001", first, 0.02, 10)
     usage(client, "CLM-1002", None, 0.5, 99)
     client.post(f"/api/runs/{first}/finish")
-    second = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    second = start_dispatch(client)["run_id"]
     usage(client, "CLM-1001", second, 0.04, 5)
     run = client.get(f"/api/runs/{first}").json()
     assert run["cost"] == pytest.approx(0.03)
@@ -173,31 +179,90 @@ def test_the_queue_shows_timing_and_reason(client):
     assert first["decided_at"] >= first["started_at"]
 
 
-def test_starting_a_dispatch_needs_the_agents_service(client):
+def test_a_dispatch_the_agent_didn_t_take_is_stopped(client):
     refused = client.post("/api/dispatches", json={"n": 3, "claims": 3})
     assert refused.status_code == 503
     assert refused.json()["detail"] == "The agent isn't running"
+    run = client.get("/api/dispatches/latest").json()
+    assert (run["status"], run["stopped_why"]) == ("stopped", "The agent isn't running")
+    # Nothing is left going, so the next start goes ahead.
+    assert start_dispatch(client)["status"] == "running"
 
 
-def test_starting_a_dispatch_passes_n_and_relays_a_refusal(client, monkeypatch):
-    calls = []
+def test_the_app_keeps_one_run_at_a_time(client, agent_takes):
+    run = client.post("/api/dispatches", json={"n": 5, "claims": 6}).json()
+    assert agent_takes == [{"operation": "work_run", "run_id": run["run_id"]}]
+    assert (run["n"], len(run["claims"]), run["version"]) == (5, 6, 1)
+    for path, body in [
+        ("/api/dispatches", {"n": 5, "claims": 6}),
+        ("/api/evaluations", {"n": 5, "dataset": "held_out", "tiny": True}),
+    ]:
+        refused = client.post(path, json=body)
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409,
+            "A dispatch is running. Try again after it.",
+        )
+    assert len(agent_takes) == 1
 
+
+def test_two_starts_at_the_same_moment(client, agent_takes):
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(
+            pool.map(
+                lambda _: client.post("/api/dispatches", json={"n": 3, "claims": 3}),
+                range(2),
+            )
+        )
+    assert sorted(found.status_code for found in answers) == [200, 409]
+    assert len(agent_takes) == 1
+
+
+def test_a_start_after_five_quiet_minutes_goes_ahead(client, agent_takes):
+    first = start_dispatch(client)["run_id"]
+    quiet = "2026-01-01T00:00:00+00:00"
+    with db.connect() as conn:
+        conn.execute(text("UPDATE agent_runs SET heard_at = :at"), {"at": quiet})
+    second = client.post(
+        "/api/evaluations", json={"n": 5, "dataset": "held_out", "tiny": True}
+    )
+    assert second.status_code == 200
+    stopped = client.get(f"/api/runs/{first}").json()
+    assert (stopped["status"], stopped["stopped_why"]) == (
+        "stopped",
+        "The agent stopped answering",
+    )
+
+
+def test_the_agent_s_word_keeps_a_run_going(client, agent_takes):
+    first = start_dispatch(client)["run_id"]
+    quiet = "2026-01-01T00:00:00+00:00"
+    with db.connect() as conn:
+        conn.execute(text("UPDATE agent_runs SET heard_at = :at"), {"at": quiet})
+    assert client.post(f"/api/runs/{first}/heard").json() == {"status": "heard"}
+    assert client.post("/api/dispatches", json={"n": 3, "claims": 3}).status_code == 409
+
+
+def test_a_timeout_leaves_the_work_going(client, monkeypatch):
     def send(payload):
-        calls.append(payload)
-        if len(calls) > 1:
-            raise agent_service.NotTaken("A dispatch is running", refused=True)
-        return {"accepted": True}
+        raise agent_service.MaybeTaken("read timed out")
 
     monkeypatch.setattr(agent_service, "send", send)
-    assert client.post("/api/dispatches", json={"n": 5, "claims": 6}).json() == {
-        "accepted": True
-    }
-    refused = client.post("/api/dispatches", json={"n": 5, "claims": 6})
-    assert (refused.status_code, refused.json()["detail"]) == (
-        409,
-        "A dispatch is running",
+    unsure = client.post("/api/dispatches", json={"n": 3, "claims": 3})
+    assert unsure.status_code == 504
+    assert "Reload the page" in unsure.json()["detail"]
+    assert client.get("/api/dispatches/latest").json()["status"] == "running"
+
+
+def test_a_refusal_from_the_agent_stops_the_run(client, monkeypatch):
+    def send(payload):
+        raise agent_service.NotTaken("Run 1 is stopped", refused=True)
+
+    monkeypatch.setattr(agent_service, "send", send)
+    refused = client.post("/api/dispatches", json={"n": 3, "claims": 3})
+    assert (refused.status_code, refused.json()["detail"]) == (409, "Run 1 is stopped")
+    assert client.get("/api/dispatches/latest").json()["stopped_why"] == (
+        "Run 1 is stopped"
     )
-    assert calls[0] == {"operation": "start_dispatch", "n": 5, "claims": 6}
 
 
 def decide(client, claim_id, decision, payout):
@@ -216,7 +281,7 @@ def decide(client, claim_id, decision, payout):
 
 def test_a_finished_dispatch_is_summed_up_from_the_records(client):
     assert client.get("/api/dispatches/latest").json() is None
-    run_id = client.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
+    run_id = start_dispatch(client)["run_id"]
     assert client.get("/api/dispatches/latest").json()["summary"] is None
     decide(client, "CLM-1001", "approve", 420)
     decide(client, "CLM-1002", "approve", 1500)

@@ -1,7 +1,7 @@
-import { expect, recordDecision, test } from "./fixtures";
+import { asHandler, expect, recordDecision, test } from "./fixtures";
 import { E2E_AGENT, E2E_BACKEND } from "../playwright.config";
 
-test("starting a dispatch reaches the agent's service with N and its claims", async ({
+test("starting a dispatch creates it and asks the agent to work it", async ({
   page,
   request,
 }) => {
@@ -10,25 +10,31 @@ test("starting a dispatch reaches the agent's service with N and its claims", as
   await page.getByLabel("Claims to work").fill("6");
   await page.getByRole("button", { name: "Start a dispatch" }).click();
   await expect(page.getByText("Started.")).toBeVisible();
+  const headers = await asHandler(request);
+  const latest = await request.get(`${E2E_BACKEND}/api/dispatches/latest`, {
+    headers,
+  });
+  const run = (await latest.json()) as { run_id: number; n: number };
+  expect(run.n).toBe(7);
   const calls = await request.get(`${E2E_AGENT}/calls`);
   expect(await calls.json()).toContain(
-    '{"operation":"start_dispatch","n":7,"claims":6}',
+    `{"operation":"work_run","run_id":${String(run.run_id)}}`,
   );
+  // A second start is refused while it runs.
+  await page.getByRole("button", { name: "Start a dispatch" }).click();
+  await expect(
+    page.getByText("A dispatch is running. Try again after it."),
+  ).toBeVisible();
+  await request.post(`${E2E_BACKEND}/api/dispatches/stop`, { headers });
 });
 
 test("the queue page shows the latest dispatch and its summary", async ({
   page,
   request,
 }) => {
-  const settings = {
-    n: 3,
-    model: "openai/gpt-6-luna",
-    reasoning_effort: "low",
-    version: 1,
-    claims: 25,
-  };
-  const created = await request.post(`${E2E_BACKEND}/api/runs/dispatches`, {
-    data: settings,
+  const created = await request.post(`${E2E_BACKEND}/api/dispatches`, {
+    data: { n: 3, claims: 25 },
+    headers: await asHandler(request),
   });
   const { run_id, claims } = (await created.json()) as {
     run_id: number;

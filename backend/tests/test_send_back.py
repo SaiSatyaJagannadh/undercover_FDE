@@ -10,7 +10,7 @@ from sqlalchemy import text
 from backend import agent_service, db
 from backend.main import app
 from backend.tests.test_write import CLAIM, claim, decide, sign_off
-from signins import AGENT, DANA, MARCUS, as_handler
+from signins import AGENT, DANA, MARCUS, as_handler, start_dispatch
 
 NOTE = {"note": "The airline paid $350 already. Check it was taken off."}
 SETTINGS = {
@@ -128,7 +128,8 @@ def test_a_sent_back_claim_is_taken_once(client):
 
 
 def dispatched(client):
-    run = client.post("/api/runs/dispatches", json=SETTINGS).json()
+    run = start_dispatch(client)
+    client.post(f"/api/runs/{run['run_id']}/finish")
     return [found["claim_id"] for found in run["claims"]]
 
 

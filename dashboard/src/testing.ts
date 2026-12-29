@@ -49,6 +49,7 @@ export const run: Run = {
   model: "openai/gpt-6-luna",
   reasoning_effort: "low",
   status: "running",
+  stopped_why: null,
   started_at: "2026-12-08T10:00:00+00:00",
   finished_at: null,
   cost: 0.0456,

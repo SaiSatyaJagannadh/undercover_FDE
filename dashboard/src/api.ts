@@ -179,6 +179,7 @@ export interface Run {
   model: string;
   reasoning_effort: string;
   status: "running" | "finished" | "stopped";
+  stopped_why: string | null;
   started_at: string;
   finished_at: string | null;
   claims: RunClaim[];

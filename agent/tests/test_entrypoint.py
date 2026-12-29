@@ -9,13 +9,17 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from sqlalchemy import text
 
-from agent import entrypoint, improver, improver_api, main
+from agent import api as api_module
+from agent import dispatcher, entrypoint, improver, improver_api, main
 from agent.tests.conftest import (
     BEARER,
     ClaimModel,
     invoke,
+    new_round,
+    review,
     script,
     settle,
+    started,
     stub,
     tool_call,
 )
@@ -63,11 +67,15 @@ def test_health_needs_no_key(api):
     assert invoke({"operation": "health"}, headers={}).json() == {"healthy": True}
 
 
-def test_off_runtime_the_key_is_needed(api):
+def test_off_runtime_the_key_is_needed(api, monkeypatch):
+    run_id = started(api, "/api/dispatches", {"n": 1, "claims": 1}).json()["run_id"]
+    monkeypatch.setattr(dispatcher, "work_run", lambda run_id: None)
     for headers in ({}, {"Authorization": "Bearer wrong"}):
-        refused = invoke({"operation": "start_round", "handler_id": "HND-01"}, headers)
+        refused = invoke({"operation": "work_run", "run_id": run_id}, headers)
         assert refused.status_code == 401
-    assert api.get("/api/rounds").json()["rounds"] == []
+    assert invoke({"operation": "work_run", "run_id": run_id}).json() == {
+        "accepted": True
+    }
 
 
 def test_on_runtime_the_first_request_fetches_each_credential_once(api, monkeypatch):
@@ -96,22 +104,14 @@ def test_a_failure_getting_ready_answers_and_the_next_request_tries_again(
 def test_a_bad_payload_is_a_400(api):
     for payload in (
         {"operation": "fly"},
-        {"operation": "start_dispatch", "n": 3},
-        {"operation": "start_dispatch", "n": 26, "claims": 3},
+        {"operation": "work_run"},
+        {"operation": "work_run", "run_id": "first"},
+        {"operation": "carry_round_on", "round_id": 1},
         {},
     ):
         assert invoke(payload).status_code == 400, payload
-    missing = invoke({"operation": "start_dispatch", "n": 3}).json()["error"]
-    assert "claims" in missing
-
-
-def test_the_first_run_stops_a_run_left_running(api, monkeypatch):
-    run_id = api.post("/api/runs/dispatches", json=SETTINGS).json()["run_id"]
-    invoke({"operation": "health"})
-    assert api.get(f"/api/runs/{run_id}").json()["status"] == "running"
-    monkeypatch.setattr(improver, "start", lambda handler_id: None)
-    invoke({"operation": "start_round", "handler_id": "HND-01"})
-    assert api.get(f"/api/runs/{run_id}").json()["status"] == "stopped"
+    missing = invoke({"operation": "carry_round_on", "round_id": 1}).json()["error"]
+    assert "proposal_id" in missing
 
 
 def test_a_resume_ends_the_signed_off_claims_thread(api, monkeypatch):
@@ -125,28 +125,66 @@ def test_a_resume_ends_the_signed_off_claims_thread(api, monkeypatch):
     assert paid["decision"]["paid_amount"] == 1250.0
 
 
-def test_a_second_start_is_refused_while_a_run_works(api):
-    with entrypoint.running:
-        entrypoint.working_on["what"] = "A dispatch"
-        refused = invoke({"operation": "start_dispatch", "n": 3, "claims": 3})
-    assert refused.json() == {"refused": "A dispatch is running. Try again after it."}
+def test_the_agent_refuses_a_run_that_isn_t_running(api):
+    run_id = started(api, "/api/dispatches", {"n": 1, "claims": 1}).json()["run_id"]
+    api.post("/api/dispatches/stop", headers=as_handler())
+    refused = invoke({"operation": "work_run", "run_id": run_id})
+    assert refused.json() == {"refused": f"Run {run_id} is stopped"}
 
 
-def test_a_dispatch_works_in_the_background_then_frees_the_agent(api, monkeypatch):
+def test_a_dispatch_works_in_the_background_and_says_it_is_at_work(api, monkeypatch):
     monkeypatch.setattr(main, "model", lambda _: ClaimModel())
+    monkeypatch.setattr(api_module, "HEARTBEAT_SECONDS", 0.01)
+    heard = []
+    call = api_module.call
+
+    def listening(method, path, *rest):
+        heard.append(path)
+        return call(method, path, *rest)
+
+    monkeypatch.setattr(api_module, "call", listening)
     only("CLM-1001", "CLM-1002")
-    started = invoke({"operation": "start_dispatch", "n": 2, "claims": 3})
-    assert started.json() == {"accepted": True}
+    run = started(api, "/api/dispatches", {"n": 2, "claims": 3}).json()
+    accepted = invoke({"operation": "work_run", "run_id": run["run_id"]})
+    assert accepted.json() == {"accepted": True}
     latest = api.get("/api/dispatches/latest").json()
     assert latest["status"] == "finished"
     assert latest["summary"]["approved"] == 2
-    assert not entrypoint.running.locked()
+    assert f"/api/runs/{run['run_id']}/heard" in heard
 
 
-def test_an_evaluation_starts_in_the_background(api, monkeypatch):
+def test_a_failed_run_stops_only_itself(api, monkeypatch):
+    def broken(run_id):
+        raise RuntimeError("the pool went away")
+
+    monkeypatch.setattr(dispatcher, "work_run", broken)
+    run = started(api, "/api/dispatches", {"n": 1, "claims": 1}).json()
+    invoke({"operation": "work_run", "run_id": run["run_id"]})
+    stopped = api.get(f"/api/runs/{run['run_id']}").json()
+    assert (stopped["status"], stopped["stopped_why"]) == (
+        "stopped",
+        "RuntimeError: the pool went away",
+    )
+
+
+def test_a_resume_runs_beside_a_dispatch(api, monkeypatch):
+    main.work_claim("CLM-1001", None, stub(*script(payout=1250.0)))
+    started(api, "/api/dispatches", {"n": 1, "claims": 1})
+    api.post("/api/claims/CLM-1001/sign-off", headers=as_handler())
+    monkeypatch.setattr(main, "model", lambda _: stub())
+    reply = invoke({"operation": "resume_claim", "claim_id": "CLM-1001"})
+    assert reply.json() == {"accepted": True}
+    assert api.get("/api/claims/CLM-1001").json()["decision"]["paid_amount"] == 1250
+    assert api.get("/api/dispatches/latest").json()["status"] == "running"
+
+
+def test_an_evaluation_works_in_the_background(api, monkeypatch):
     monkeypatch.setattr(main, "model", lambda _: ClaimModel())
-    body = {"operation": "start_evaluation", "n": 5, "dataset": "held_out"}
-    assert invoke({**body, "tiny": True}).json() == {"accepted": True}
+    body = {"n": 5, "dataset": "held_out", "tiny": True}
+    run_id = started(api, "/api/evaluations", body).json()["run_id"]
+    assert invoke({"operation": "work_run", "run_id": run_id}).json() == {
+        "accepted": True
+    }
     with db.connect() as conn:
         run = conn.execute(text("SELECT * FROM agent_runs")).mappings().one()
     assert (run["kind"], run["dataset"], run["status"]) == (
@@ -156,7 +194,7 @@ def test_an_evaluation_starts_in_the_background(api, monkeypatch):
     )
 
 
-def test_a_round_starts_in_the_background_and_waits_for_a_handler(api, monkeypatch):
+def test_a_round_is_worked_then_carried_on_from_its_review(api, monkeypatch):
     monkeypatch.setattr(improver_api, "backend", lambda: TestClient(app))
     monkeypatch.setattr(improver, "first_evaluations", lambda round_id: "")
     change = {
@@ -165,55 +203,44 @@ def test_a_round_starts_in_the_background_and_waits_for_a_handler(api, monkeypat
         "reasoning_effort": "low",
         "reason": "Cheaper",
     }
-    replies = [tool_call("propose_change", change), AIMessage(content="Done.")]
-    monkeypatch.setattr(improver, "model", lambda: stub(*replies))
-    started = invoke({"operation": "start_round", "handler_id": "HND-01"})
-    assert started.json() == {"accepted": True}
-    page = api.get("/api/rounds").json()
-    assert page["rounds"][0]["stage"] == "waiting_for_change"
-
-
-def test_an_approval_is_refused_while_a_dispatch_runs_and_nothing_is_recorded(api):
-    created = api.post(
-        "/api/runs/rounds", json={"thread_id": "round-busy", "started_by": "HND-01"}
-    ).json()
-    round_id = created["round_id"]
-    proposal = {"kind": "recipe", "args": {"recipe": "Better", "reason": "R"}}
-    api.post(f"/api/runs/rounds/{round_id}/proposal", json=proposal)
-    decision = {
-        "operation": "decide_proposal",
-        "round_id": round_id,
-        "decision": "approve",
-        "message": "",
-        "handler_id": "HND-01",
+    model = stub(tool_call("propose_change", change), AIMessage(content="Done."))
+    monkeypatch.setattr(improver, "model", lambda: model)
+    round_id = new_round(api)
+    assert invoke({"operation": "work_round", "round_id": round_id}).json() == {
+        "accepted": True
     }
-    with entrypoint.running:
-        entrypoint.working_on["what"] = "A dispatch"
-        refused = invoke(decision)
-    assert refused.json() == {"refused": "A dispatch is running. Try again after it."}
-    state = api.get(f"/api/runs/rounds/{round_id}").json()
-    assert state["stage"] == "waiting_for_recipe"
+    assert api.get("/api/rounds").json()["rounds"][0]["stage"] == "waiting_for_change"
+    carry_on = {"operation": "carry_round_on", "round_id": round_id, "proposal_id": 1}
+    # No review yet: nothing to carry on from.
+    assert "refused" in invoke(carry_on).json()
+    review(api, round_id, "reject", "Too short")
+    assert "refused" in invoke({**carry_on, "proposal_id": 2}).json()
+    assert invoke(carry_on).json() == {"accepted": True}
+    assert api.get("/api/rounds").json()["rounds"][0]["stage"] == "finished"
+    assert invoke({"operation": "work_round", "round_id": round_id}).json() == {
+        "refused": f"Round {round_id} is finished"
+    }
 
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_the_ping_is_busy_while_work_goes_on(api, monkeypatch, fails):
     going = threading.Event()
 
-    def work(handler_id):
+    def work(round_id):
         going.wait(5)
         if fails:
             raise RuntimeError("the round failed")
 
-    monkeypatch.setattr(improver, "start", work)
+    monkeypatch.setattr(improver, "work", work)
+    round_id = new_round(api)
     with TestClient(entrypoint.app) as agent:
-        started = agent.post(
+        answer = agent.post(
             "/invocations",
-            json={"operation": "start_round", "handler_id": "HND-01"},
+            json={"operation": "work_round", "round_id": round_id},
             headers=BEARER,
         )
-        assert started.json() == {"accepted": True}
+        assert answer.json() == {"accepted": True}
         assert agent.get("/ping").json()["status"] == "HealthyBusy"
         going.set()
         settle()
         assert agent.get("/ping").json()["status"] == "Healthy"
-    assert not entrypoint.running.locked()

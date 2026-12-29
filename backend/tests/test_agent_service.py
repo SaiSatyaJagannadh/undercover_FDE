@@ -31,7 +31,7 @@ def laptop(monkeypatch, answer):
 
 def test_on_a_laptop_the_payload_goes_with_the_key(monkeypatch):
     sent = laptop(monkeypatch, httpx.Response(200, json={"accepted": True}))
-    assert agent_service.start(PAYLOAD) == {"accepted": True}
+    assert agent_service.send(PAYLOAD) == {"accepted": True}
     ((url, kwargs),) = sent
     assert url == "http://127.0.0.1:1/invocations"
     assert kwargs["json"] == PAYLOAD
@@ -51,11 +51,16 @@ def test_on_a_laptop_the_payload_goes_with_the_key(monkeypatch):
 )
 def test_on_a_laptop_what_the_agent_didn_t_take(monkeypatch, answer, status):
     laptop(monkeypatch, answer)
+    undone = []
     with pytest.raises(HTTPException) as refused:
-        agent_service.start(PAYLOAD)
+        agent_service.start(PAYLOAD, undone.append)
     assert refused.value.status_code == status
     if status == 504:
+        # The work may have started: nothing is undone, and the handler reloads.
         assert "Reload the page" in refused.value.detail
+        assert undone == []
+    else:
+        assert undone == [refused.value.detail]
 
 
 class Runtime:
@@ -86,8 +91,8 @@ def runtime(monkeypatch, answer):
 
 def test_on_runtime_each_request_has_a_new_session(monkeypatch):
     client, made = runtime(monkeypatch, json.dumps({"accepted": True}).encode())
-    assert agent_service.start(PAYLOAD) == {"accepted": True}
-    agent_service.start(PAYLOAD)
+    assert agent_service.send(PAYLOAD) == {"accepted": True}
+    agent_service.send(PAYLOAD)
     first, second = client.calls
     assert first["agentRuntimeArn"] == ARN
     assert json.loads(first["payload"]) == PAYLOAD
@@ -111,9 +116,11 @@ def test_on_runtime_each_request_has_a_new_session(monkeypatch):
 )
 def test_on_runtime_what_the_agent_didn_t_take(monkeypatch, answer, status):
     runtime(monkeypatch, answer)
+    undone = []
     with pytest.raises(HTTPException) as refused:
-        agent_service.start(PAYLOAD)
+        agent_service.start(PAYLOAD, undone.append)
     assert refused.value.status_code == status
+    assert len(undone) == (0 if status == 504 else 1)
 
 
 def test_a_tell_logs_what_the_agent_didn_t_take(monkeypatch, caplog):

@@ -65,12 +65,19 @@ def test_a_new_approval_limit_applies_to_the_next_decision(client):
 
 
 @pytest.mark.parametrize("kind", ["dispatches", "evaluations"])
-def test_a_run_records_its_version(client, kind):
-    body = {"n": 3, "version": 1, "model": "openai/gpt-6-luna"}
-    body |= {"reasoning_effort": "low", "dataset": "evaluation", "tiny": True}
-    body |= {"round_id": None, "claims": 25}
-    run = client.post(f"/api/runs/{kind}", json=body).json()
-    assert client.get(f"/api/runs/{run['run_id']}").json()["version"] == 1
+def test_a_run_records_the_current_version(client, kind, agent_takes):
+    body = {"n": 3, "dataset": "evaluation", "tiny": True, "claims": 25}
+    if kind == "evaluations":
+        body.pop("claims")
+    else:
+        body = {"n": 3, "claims": 25}
+    run = client.post(f"/api/{kind}", json=body).json()
+    found = client.get(f"/api/runs/{run['run_id']}").json()
+    assert (found["version"], found["model"], found["reasoning_effort"]) == (
+        1,
+        "openai/gpt-6-luna",
+        "low",
+    )
 
 
 def test_the_configuration_shows_each_version_and_its_changes(client):

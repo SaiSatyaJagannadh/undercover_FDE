@@ -51,9 +51,9 @@ The platform team's files are in `setup/setup_week3day4/`; phase 3 moves them to
 - Not taken: a run is stopped with the reason, a new round stopped, a review cleared so the proposal waits again.
 - The agent works what it's given and refuses a run that isn't running or a round that isn't open; a failure stops only that run or round (and the round's running evaluation). It tells the app every minute while it works (`heard_at`). Work not heard from for five minutes is marked stopped, "The agent stopped answering", when a handler next starts work. Runs get a `stopped_why`, shown on the dashboard.
 - The agent's in-process lock and its stop-everything-on-start go.
-- [ ] Tests: a second start refused while a dispatch, an evaluation or a working round is going; two starts at once; a start after five quiet minutes; a start the agent didn't take; a timeout that leaves the work going; a review cleared when not taken; a failed run stopping only itself; a resume beside a dispatch
-- [ ] The end-to-end tests pass with the app creating runs, rounds and reviews
-- [ ] `npm run check` green; commit and push
+- [x] Tests: a second start refused while a dispatch, an evaluation or a working round is going; two starts at once; a start after five quiet minutes; a start the agent didn't take; a timeout that leaves the work going; a review cleared when not taken; a failed run stopping only itself; a resume beside a dispatch
+- [x] The end-to-end tests pass with the app creating runs, rounds and reviews
+- [x] `npm run check` green; commit and push
 
 ## Phase 5: Live checks, the docs and the deployment
 

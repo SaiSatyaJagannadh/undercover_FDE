@@ -58,10 +58,17 @@ it("shows a finished dispatch's summary from the records", async () => {
 it("shows when a dispatch stopped partway, or had nothing to do", async () => {
   stubApi({
     "/api/claims": [summary],
-    "/api/dispatches/latest": { ...run, status: "stopped", claims: [] },
+    "/api/dispatches/latest": {
+      ...run,
+      status: "stopped",
+      stopped_why: "The agent stopped answering",
+      claims: [],
+    },
   });
   render(<App />);
-  expect(await screen.findByText(/It stopped partway/)).toBeDefined();
+  expect(
+    await screen.findByText(/It stopped partway: The agent stopped answering/),
+  ).toBeDefined();
   expect(screen.getByText("There were no claims to work.")).toBeDefined();
 });
 

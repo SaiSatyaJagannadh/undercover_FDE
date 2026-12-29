@@ -140,6 +140,9 @@ Table(
     # Set on an improvement round's evaluations, and when its limit cut one short.
     Column("round_id", Integer),
     Column("cut_short", Integer, server_default="0"),
+    # Why a run stopped, and when the agent last said it was still at work.
+    Column("stopped_why", Text),
+    Column("heard_at", Text),
 )
 Table(
     "run_claims",
@@ -250,8 +253,13 @@ Table(
     Column("after", Text),
     Column("verdict", Text),
     Column("why", Text),
-    # A proposal waiting for a handler, as JSON.
+    # A proposal waiting for a handler, as JSON, and the handler's review of the
+    # last one, which the agent carries the round on from.
     Column("proposal", Text),
+    Column("review", Text),
+    # When the round started its latest stretch of work or the agent last said it
+    # was still at it.
+    Column("heard_at", Text),
     Column("improver_cost", Double, server_default="0"),
     Column("started_by", Text),
     Column("started_at", Text),
@@ -298,6 +306,9 @@ Table(
     Column("name", Text, primary_key=True),
     Column("record", Text),
 )
+# One row, which the app updates first in the transaction that checks nothing is
+# going before it starts work, so two starts at the same moment wait their turn.
+Table("work_slot", metadata, Column("slot_id", Integer, primary_key=True))
 # Columns added since a table was first made, so older SQLite files keep their data.
 ADDED_COLUMNS = [
     ("claims", "attempts INTEGER DEFAULT 0"),
@@ -315,6 +326,10 @@ ADDED_COLUMNS = [
     ("agent_runs", "version INTEGER"),
     ("agent_runs", "round_id INTEGER"),
     ("agent_runs", "cut_short INTEGER DEFAULT 0"),
+    ("agent_runs", "stopped_why TEXT"),
+    ("agent_runs", "heard_at TEXT"),
+    ("rounds", "review TEXT"),
+    ("rounds", "heard_at TEXT"),
     ("handler_decisions", "reason TEXT"),
     ("handler_decisions", "reference TEXT"),
 ]
@@ -394,6 +409,8 @@ def init() -> None:
             seed_versions(conn)
         if conn.execute(text("SELECT COUNT(*) FROM settings")).scalar() == 0:
             seed_settings(conn)
+        if conn.execute(text("SELECT COUNT(*) FROM work_slot")).scalar() == 0:
+            conn.execute(text("INSERT INTO work_slot (slot_id) VALUES (1)"))
         # A database seeded before the context layer gets its plans and documents.
         if conn.execute(text("SELECT COUNT(*) FROM payout_rules")).scalar() == 0:
             seed_context(conn)

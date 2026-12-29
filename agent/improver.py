@@ -11,7 +11,6 @@ survives a restart.
 import contextvars
 import json
 import os
-import uuid
 from typing import Any
 
 from langchain.agents import create_agent
@@ -31,7 +30,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from pydantic import SecretStr
 
-from agent import dispatcher, improver_api, main
+from agent import api, dispatcher, improver_api, main
 from agent.improver_api import Refused
 
 MODEL = "openai/gpt-6-luna"
@@ -302,22 +301,19 @@ def begin(round_id: int, llm: BaseChatModel | None = None) -> None:
     stretch(round_id, {"messages": [{"role": "user", "content": START}]}, llm)
 
 
-def start(handler_id: str, llm: BaseChatModel | None = None) -> int:
-    """Start a round on a new thread, so a reseed never meets an old round's saves."""
-    found = improver_api.create_round(f"round-{uuid.uuid4().hex}", handler_id)
-    safely(found["round_id"], begin, llm)
-    return found["round_id"]
+def work(round_id: int, llm: BaseChatModel | None = None) -> None:
+    """Work a round the app has created, telling it every minute that it's at it."""
+    with api.heartbeat(f"/api/runs/rounds/{round_id}/heard"):
+        safely(round_id, begin, llm)
 
 
-def decide(
-    round_id: int,
-    decision: str,
-    message: str,
-    handler_id: str,
-    llm: BaseChatModel | None = None,
-) -> None:
-    """Record a handler's decision on the proposal waiting, then resume the round."""
-    improver_api.record_decision(round_id, decision, message, handler_id)
-    approvers[round_id] = handler_id
-    answer = {"type": decision} | ({"message": message} if decision == "reject" else {})
-    safely(round_id, stretch, Command(resume={"decisions": [answer]}), llm)
+def carry_on(round_id: int, llm: BaseChatModel | None = None) -> None:
+    """Resume a round from the handler's review of its proposal, which the app has
+    recorded."""
+    review = improver_api.round_state(round_id)["review"]
+    approvers[round_id] = review["handler_id"]
+    answer = {"type": review["decision"]}
+    if review["decision"] == "reject":
+        answer["message"] = review["message"]
+    with api.heartbeat(f"/api/runs/rounds/{round_id}/heard"):
+        safely(round_id, stretch, Command(resume={"decisions": [answer]}), llm)

@@ -11,7 +11,8 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agent import api as http
-from agent import entrypoint, main, mcp_client, screen
+from agent import dispatcher, entrypoint, improver_api, main, mcp_client, screen
+from backend import agent_service
 from backend.main import app
 from context import server
 from signins import AGENT, API_KEY, as_handler
@@ -156,6 +157,7 @@ def api(monkeypatch):
     monkeypatch.setattr(main, "checkpointer", lambda: saver)
     with TestClient(app, headers={**as_handler(), **AGENT}) as client:
         monkeypatch.setattr(http, "backend", lambda: TestClient(app))
+        monkeypatch.setattr(improver_api, "backend", lambda: TestClient(app))
         yield client
 
 
@@ -209,3 +211,28 @@ def invoke(payload, headers=BEARER):
         reply = agent.post("/invocations", json=payload, headers=headers)
     settle()
     return reply
+
+
+def started(api, path, body=None):
+    """What the app answers when a handler starts work the agent takes."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(agent_service, "send", lambda payload: {"accepted": True})
+        return api.post(path, json=body)
+
+
+def dispatch(api, n, claims=25):
+    """A dispatch started from the dashboard, then worked here; returns its run."""
+    run = started(api, "/api/dispatches", {"n": n, "claims": claims}).json()
+    dispatcher.work_run(run["run_id"])
+    return run["run_id"]
+
+
+def new_round(api):
+    """A round started from the dashboard by Dana Whitfield; returns its id."""
+    return started(api, "/api/rounds").json()["round_id"]
+
+
+def review(api, round_id, decision="approve", message=""):
+    """A handler's review of the proposal waiting, recorded by the app."""
+    body = {"message": message} if decision == "reject" else None
+    return started(api, f"/api/rounds/{round_id}/{decision}", body)

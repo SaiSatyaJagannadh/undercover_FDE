@@ -15,6 +15,8 @@ export const E2E_JUDGE = "http://127.0.0.1:8005";
 
 export default defineConfig({
   testDir: "e2e",
+  // One file at a time: the tests share one backend, which keeps one run going.
+  workers: 1,
   outputDir: "e2e/test-results",
   reporter: "list",
   use: { baseURL: "http://localhost:5174" },

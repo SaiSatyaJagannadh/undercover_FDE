@@ -1,7 +1,8 @@
 """A decision sent back with a note is decided again by the agent."""
 
 from agent import dispatcher, main
-from agent.tests.conftest import invoke, script, stub
+from agent.tests.conftest import invoke, script, started, stub
+from agent.tests.test_dispatcher import only
 from agent.tests.test_memory import StandInMemory, memory_on
 from agent.tests.test_pause import thread
 from signins import AGENT, as_handler
@@ -75,9 +76,10 @@ def test_a_send_back_the_agent_never_got_is_worked_by_the_next_dispatch(
     # The agent isn't running, so the send back's call to it fails.
     sent_back(api)
     monkeypatch.setattr(main, "model", lambda _: stub(*script(payout=900.0)[3:]))
-    run = api.post("/api/runs/dispatches", json=SETTINGS, headers=AGENT).json()
+    only("CLM-1001")
+    run = started(api, "/api/dispatches", {"n": 1, "claims": 1}).json()
     assert [found["claim_id"] for found in run["claims"]] == ["CLM-1001"]
-    dispatcher.work(run["run_id"], 1)
+    dispatcher.work_run(run["run_id"])
     worked = api.get("/api/claims/CLM-1001").json()
     assert worked["status"] == "decided"
     assert worked["decision"]["paid_amount"] == 900.0

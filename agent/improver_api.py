@@ -33,11 +33,6 @@ def call(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
     return response.json()
 
 
-def create_round(thread_id: str, handler_id: str) -> dict[str, Any]:
-    body = {"thread_id": thread_id, "started_by": handler_id}
-    return call("POST", "/api/runs/rounds", body)
-
-
 def round_state(round_id: int) -> dict[str, Any]:
     return call("GET", f"/api/runs/rounds/{round_id}")
 
@@ -54,11 +49,6 @@ def view(round_id: int) -> dict[str, Any]:
 
 def record_proposal(round_id: int, kind: str, args: dict[str, Any]) -> None:
     call("POST", f"/api/runs/rounds/{round_id}/proposal", {"kind": kind, "args": args})
-
-
-def record_decision(round_id: int, decision: str, message: str, handler: str) -> None:
-    body = {"decision": decision, "message": message, "handler_id": handler}
-    call("POST", f"/api/runs/rounds/{round_id}/decision", body)
 
 
 def create_version(round_id: int, change: dict[str, Any]) -> dict[str, Any]:

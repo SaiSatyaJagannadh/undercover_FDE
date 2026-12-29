@@ -4,6 +4,8 @@ and a judge that never calls Jev."""
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from backend import agent_service
+
 KEY = ec.generate_private_key(ec.SECP256R1())
 DANA = "dana.whitfield@undercover.example"
 MARCUS = "marcus.oyelaran@undercover.example"
@@ -67,3 +69,13 @@ def record_decision(client, claim_id: str, decision: dict):
     return client.post(
         f"/api/claims/{claim_id}/decision", json={"decided_by": MAKER, **decision}
     )
+
+
+def start_dispatch(client, n: int = 3, claims: int = 25) -> dict:
+    """Start a dispatch as a handler does, with the agent taking it; returns the run."""
+    original = agent_service.send
+    agent_service.send = lambda payload: {"accepted": True}
+    try:
+        return client.post("/api/dispatches", json={"n": n, "claims": claims}).json()
+    finally:
+        agent_service.send = original

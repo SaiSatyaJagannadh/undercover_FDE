@@ -103,6 +103,9 @@ export function Scoreboard() {
                       {when(run.started_at)}
                       {run.status === "running" && ", running"}
                       {run.status === "stopped" && ", stopped partway"}
+                      {run.status === "stopped" &&
+                        run.stopped_why &&
+                        `: ${run.stopped_why}`}
                     </p>
                   </td>
                   <td>{setName(run)}</td>
