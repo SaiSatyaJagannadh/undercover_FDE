@@ -61,6 +61,6 @@ The platform team's files are in `setup/setup_week3day4/`; phase 3 moves them to
 - The health check through `runtime/main.py` on the laptop.
 - The deployment, following Lab 2 with `labs/week3day4_aws.py`: the app and the context layer on Lambda, the Gateway and its Policy, the Memory, `agentcore deploy`, the app's role allowed to invoke the runtime and `UNDERCOVER_AGENT_RUNTIME` set; a health check on Runtime. Work on Runtime needs OpenRouter credit, since `MODEL_NAME` can't reach it.
 - `docs/SPEC.md`, `docs/TECH_STACK.md`, `docs/PROCESS.md`, `docs/CODE_STANDARDS.md` and `docs/STATUS.md` updated.
-- [ ] Live runs and the claim pages, with the spend
-- [ ] Deployed, with the health check on Runtime
+- [ ] Live runs and the claim pages, with the spend (blocked: the OpenRouter key has expired; the send back, the resume taking the claim, a dispatch and its refused second start were checked in the browser without a model)
+- [x] Deployed, with the health check on Runtime
 - [ ] Commit and push
