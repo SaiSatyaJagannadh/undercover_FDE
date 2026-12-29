@@ -22,9 +22,18 @@ def post(path: str, body: dict[str, Any] | None = None) -> httpx.Response:
 def tell(path: str) -> None:
     """Tell the agent's service something that stands whether or not it hears."""
     try:
-        post(path)
+        response = post(path)
     except httpx.HTTPError as error:
         log.warning("The agent's service could not be reached: %s", error)
+        return
+    if not response.is_success:
+        log.warning("The agent's service refused %s: %s", path, response.text)
+
+
+def resume(claim_id: str) -> None:
+    """Ask the agent to resume a paused claim. The handler's answer stands whether
+    or not it hears; a claim it never resumes isn't saved to memory."""
+    tell(f"/claims/{claim_id}/resume")
 
 
 def start(path: str, body: dict[str, Any]) -> dict[str, Any]:

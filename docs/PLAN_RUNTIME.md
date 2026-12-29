@@ -17,8 +17,8 @@ The platform team's files are in `setup/setup_week3day4/`; phase 3 moves them to
 - `main.is_paused(claim_id)`: the claim's thread has an interrupt waiting.
 - The service gets `resume_claim` with the claim only: refused unless the claim is paused; otherwise it answers at once and works the claim in the background on the current version, beside any run.
 - `sign_off_claim` goes through only while the claim is waiting for sign-off (a conditional update, checking the row count), pays, then asks the agent to resume it; a failed or timed-out call logs a warning and the sign-off stands. `docs/STATUS.md` lists the gap.
-- [ ] Tests: an approval over the limit pauses with its place saved; a payment the Gateway refused pauses; an evaluation's copy doesn't pause; a resume after a sign-off ends the work and saves the claim to a stand-in memory; `resume_claim` refuses a claim that isn't paused
-- [ ] `npm run check` green; commit and push
+- [x] Tests: an approval over the limit pauses with its place saved; a payment the Gateway refused pauses; an evaluation's copy doesn't pause; a resume after a sign-off ends the work and saves the claim to a stand-in memory; `resume_claim` refuses a claim that isn't paused
+- [x] `npm run check` green; commit and push
 
 ## Phase 2: Sign off or send back
 

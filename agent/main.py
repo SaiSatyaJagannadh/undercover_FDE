@@ -201,26 +201,41 @@ def screen_claim(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
 
 
 def check(state: ClaimState) -> dict[str, Any]:
-    """Ask the backend what the claim needs now that the agent has finished."""
+    """Ask the backend what the claim needs now that the agent has finished: a
+    payment, a handler's sign-off, or nothing more. Nobody signs off an evaluation's
+    copy, so its work ends there."""
     claim = read_claim(state["claim_id"])
     decision = claim["decision"]
     if not decision or decision["decision"] != "approve":
-        return {"route": END}
+        return {"route": "remember"}
     if decision["paid_amount"] is not None:
-        return {"route": END}
+        return {"route": "remember"}
     if claim["status"] == "waiting_for_signoff":
-        record_step(
-            state["claim_id"],
-            f"Waiting for a handler to sign off ${decision['payout']:,.2f}",
-        )
-        return {"route": "wait"}
+        return {"route": hold_for_sign_off(claim)}
     return {"route": "pay"}
 
 
+def hold_for_sign_off(claim: dict[str, Any]) -> str:
+    """Pause for a handler, unless the claim is an evaluation's copy."""
+    if claim["evaluation_id"] is not None:
+        return "remember"
+    payout = claim["decision"]["payout"]
+    record_step(claim["claim_id"], f"Waiting for a handler to sign off ${payout:,.2f}")
+    return "wait"
+
+
 def wait(state: ClaimState) -> dict[str, Any]:
-    """Wait for a handler's sign-off, which pays the claim; a resume only ends it."""
+    """Pause for a handler's answer, read from the app's record when the graph
+    resumes: signed off, which paid the claim, ends the work.
+
+    LangGraph runs this node again from the top on a resume, so nothing goes
+    before the interrupt.
+    """
     interrupt({"claim_id": state["claim_id"]})
-    return {}
+    decision = read_claim(state["claim_id"])["decision"]
+    if decision and decision["paid_amount"] is not None:
+        return {"route": "remember"}
+    return {"route": "wait"}
 
 
 def pay(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
@@ -230,7 +245,7 @@ def pay(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
     claim_id = state["claim_id"]
     decision = read_claim(claim_id)["decision"]
     if decision["paid_amount"] is not None:
-        return {"route": END}
+        return {"route": "remember"}
     payout = decision["payout"]
     try:
         paid = tools.pay(config, payout)
@@ -248,17 +263,17 @@ def pay(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
             raise RuntimeError(
                 f"the claim couldn't wait for a sign-off. {held}"
             ) from None
-        return {"route": "wait"}
+        return {"route": hold_for_sign_off(read_claim(claim_id))}
     if paid.startswith("Refused"):
         raise RuntimeError(f"the payment was refused. {paid}")
     record_step(claim_id, f"Paid ${payout:,.2f}")
-    return {"route": END}
+    return {"route": "remember"}
 
 
 def after_agent(state: ClaimState) -> str:
     """Run the tools the model asked for, or check what the claim needs."""
     last = state["messages"][-1]
-    return "tools" if isinstance(last, AIMessage) and last.tool_calls else "remember"
+    return "tools" if isinstance(last, AIMessage) and last.tool_calls else "check"
 
 
 def build(
@@ -267,8 +282,9 @@ def build(
     instructions: str,
     memory_store: BaseStore | None = None,
 ) -> CompiledStateGraph:
-    """The claim agent's graph: the security check, agent and tools, then remember
-    the claim, wait for sign-off and pay. With a memory, the model can search it."""
+    """The claim agent's graph: the security check, agent and tools, then pay or
+    pause for a handler, and last remember the claim. With a memory, the model can
+    search it."""
     tool_list = tools.WITH_MEMORY if memory_store else tools.TOOLS
     model_with_tools = llm.bind_tools(tool_list)
     system = SystemMessage(instructions)
@@ -312,14 +328,13 @@ def build(
     builder.add_conditional_edges(
         "screen", lambda state: state["route"], ["agent", END]
     )
-    builder.add_conditional_edges("agent", after_agent, ["tools", "remember"])
+    builder.add_conditional_edges("agent", after_agent, ["tools", "check"])
     builder.add_edge("tools", "agent")
-    builder.add_edge("remember", "check")
-    builder.add_conditional_edges(
-        "check", lambda state: state["route"], ["wait", "pay", END]
-    )
-    builder.add_edge("wait", "pay")
-    builder.add_conditional_edges("pay", lambda state: state["route"], ["wait", END])
+    route = lambda state: state["route"]  # noqa: E731
+    builder.add_conditional_edges("check", route, ["wait", "pay", "remember"])
+    builder.add_conditional_edges("wait", route, ["wait", "remember"])
+    builder.add_conditional_edges("pay", route, ["wait", "remember"])
+    builder.add_edge("remember", END)
     return builder.compile(checkpointer=saver, store=memory_store)
 
 
@@ -392,6 +407,19 @@ def hold(claim_id: str) -> Iterator[bool]:
         if free:
             with working_lock:
                 working.discard(claim_id)
+
+
+def is_paused(claim_id: str) -> bool:
+    """Whether the claim's thread has a pause waiting for a handler's answer."""
+    claim = read_claim(claim_id)
+    thread = RunnableConfig(
+        configurable={"thread_id": f"{claim_id}-{claim['attempts']}"}
+    )
+    saved = checkpointer().get_tuple(thread)
+    writes = (
+        [channel for _, channel, _ in (saved.pending_writes or [])] if saved else []
+    )
+    return "__interrupt__" in writes and "__resume__" not in writes
 
 
 def carry_on(

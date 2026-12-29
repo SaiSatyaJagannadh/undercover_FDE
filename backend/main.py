@@ -205,9 +205,11 @@ Conn = Annotated[Connection, Depends(get_db)]
 Bearer = Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]
 
 
-def signed_in(credentials: Bearer, conn: Conn) -> dict[str, Any]:
-    """The handler whose Supabase sign-in came with the request."""
-    return handler_for(credentials.credentials, conn)
+def signed_in(credentials: Bearer) -> dict[str, Any]:
+    """The handler whose Supabase sign-in came with the request, found on a
+    connection of its own, closed before the route opens another."""
+    with db.connect() as conn:
+        return handler_for(credentials.credentials, conn)
 
 
 def handler_for(token: str, conn: Connection) -> dict[str, Any]:
@@ -1219,32 +1221,50 @@ def hold_payment(claim_id: str, refused: RefusedPayment, conn: Conn) -> dict[str
 
 
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
-def sign_off_claim(claim_id: str, handler: Handler, conn: Conn) -> dict[str, str]:
-    """Sign off an approval over the limit and pay it; the claim is decided."""
-    if status_of(conn, claim_id) != "waiting_for_signoff":
-        raise HTTPException(409, f"{claim_id} is not waiting for sign-off")
+def sign_off_claim(claim_id: str, handler: Handler) -> dict[str, Any]:
+    """Sign off an approval over the limit and pay it, then resume the agent's work."""
+    senior(handler, "sign off a payout over the limit")
+    # Its own transaction, committed before the agent is asked to carry on.
+    with db.connect() as conn:
+        waiting_for_signoff(conn, claim_id)
+        at = now()
+        run_sql(
+            conn,
+            "UPDATE decisions SET signed_off_by = :handler, signed_off_at = :at,"
+            " paid_amount = payout, paid_at = :at WHERE claim_id = :id",
+            handler=handler["handler_id"],
+            at=at,
+            id=claim_id,
+        )
+        payout = conn.execute(
+            text("SELECT payout FROM decisions WHERE claim_id = :id"), {"id": claim_id}
+        ).scalar_one()
+        add_step(
+            conn, claim_id, f"Signed off by {handler['name']} and paid ${payout:,.2f}"
+        )
+    agent_service.resume(claim_id)
+    with db.connect() as conn:
+        return get_claim(claim_id, conn)
+
+
+def waiting_for_signoff(conn: Connection, claim_id: str) -> None:
+    """Take a claim waiting for sign-off out of the wait, or refuse with a 409: one
+    statement, so a sign-off and a send back at the same moment can't both go."""
     if one(
         conn,
         "SELECT 1 FROM claims WHERE claim_id = :id AND evaluation_id IS NOT NULL",
         id=claim_id,
     ):
         raise HTTPException(409, f"{claim_id} is an evaluation's copy")
-    senior(handler, "sign off a payout over the limit")
-    at = now()
-    run_sql(
+    taken = run_sql(
         conn,
-        "UPDATE decisions SET signed_off_by = :handler, signed_off_at = :at,"
-        " paid_amount = payout, paid_at = :at WHERE claim_id = :id",
-        handler=handler["handler_id"],
-        at=at,
+        "UPDATE claims SET status = 'decided' WHERE claim_id = :id"
+        " AND status = 'waiting_for_signoff'",
         id=claim_id,
     )
-    set_status(conn, claim_id, "decided")
-    payout = conn.execute(
-        text("SELECT payout FROM decisions WHERE claim_id = :id"), {"id": claim_id}
-    ).scalar_one()
-    add_step(conn, claim_id, f"Signed off by {handler['name']} and paid ${payout:,.2f}")
-    return {"status": "decided"}
+    if not taken:
+        status_of(conn, claim_id)
+        raise HTTPException(409, f"{claim_id} is not waiting for sign-off")
 
 
 # The improver's rounds. The agent's service works a round and records it here;

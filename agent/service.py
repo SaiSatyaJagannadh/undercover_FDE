@@ -84,7 +84,9 @@ def health() -> dict[str, str]:
 
 @app.post("/claims/{claim_id}/resume", operation_id="resume_claim")
 def resume_claim(claim_id: str, tasks: BackgroundTasks) -> dict[str, str]:
-    """End a signed-off claim's thread, in the background; the sign-off paid it."""
+    """Resume a paused claim with the handler's answer, beside any run."""
+    if not main.is_paused(claim_id):
+        raise HTTPException(409, f"{claim_id} isn't waiting for a handler's answer")
     tasks.add_task(work, claim_id)
     return {"status": "resuming"}
 

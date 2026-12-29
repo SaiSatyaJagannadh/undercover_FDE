@@ -124,7 +124,7 @@ def test_a_payment_the_gateway_refuses_waits_for_a_sign_off(api, standin):
     assert worked["decision"]["payment_refused"].startswith("Tool Execution Denied")
     assert any(t.startswith("The Gateway refused the payment") for t in steps(api))
     signed = api.post("/api/claims/CLM-1001/sign-off", headers=as_handler())
-    assert signed.json() == {"status": "decided"}
+    assert signed.json()["status"] == "decided"
     paid = api.get("/api/claims/CLM-1001").json()["decision"]
     assert paid["paid_amount"] == 420.0
     # The thread waiting for the sign-off ends without paying again.
