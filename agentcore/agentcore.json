@@ -36,6 +36,10 @@
     {
       "authorizerType": "ApiKeyCredentialProvider",
       "name": "DATABASE_URL"
+    },
+    {
+      "authorizerType": "ApiKeyCredentialProvider",
+      "name": "OPENAI_API_KEY"
     }
   ],
   "evaluators": [],

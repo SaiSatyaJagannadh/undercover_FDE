@@ -6,6 +6,7 @@ handler's sign-off is picked back up and paid once the handler signs off.
 """
 
 import json
+import logging
 import os
 import threading
 import time
@@ -15,6 +16,7 @@ from datetime import UTC, datetime
 from functools import cache
 from typing import Annotated, Any, TypedDict
 
+import openai
 from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
@@ -40,6 +42,10 @@ from agent import memory as customers
 from agent.api import call, heartbeat, record_step
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+# OpenAI's own model, for a model OpenAI doesn't serve under its own name.
+OPENAI_MODEL = "gpt-6-luna"
+log = logging.getLogger("undercover")
+NO_CREDIT = 402
 MAX_MODEL_CALLS = 30
 # How the agent treats a handler's note on a decision sent back: in code, so a new
 # version of the instructions can't drop it.
@@ -71,33 +77,77 @@ def model_settings(version: dict[str, Any]) -> tuple[str, str]:
     )
 
 
-def model(version: dict[str, Any]) -> ChatOpenAI:
-    """The chat model for a version of the configuration, on OpenRouter."""
-    name, effort = model_settings(version)
+def exhausted(error: BaseException) -> bool:
+    """Whether OpenRouter's limit is used up: no credit left (402), or its rate
+    limit (429) still hit after ChatOpenAI's own retries."""
+    return isinstance(error, openai.RateLimitError) or (
+        isinstance(error, openai.APIStatusError) and error.status_code == NO_CREDIT
+    )
+
+
+def chat(
+    name: str, effort: str, on_openai: bool = False, **settings: Any
+) -> ChatOpenAI:
+    """A chat model on OpenRouter, or with on_openai on OpenAI itself: an OpenAI
+    model by its own name, any other as OPENAI_MODEL at its default effort."""
+    if not on_openai:
+        return ChatOpenAI(
+            model=name,
+            base_url=OPENROUTER_BASE_URL,
+            api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
+            reasoning_effort=None if effort == "default" else effort,
+            **settings,
+        )
+    own = name.removeprefix("openai/")
+    if "/" in own:
+        own, effort = OPENAI_MODEL, "default"
     return ChatOpenAI(
-        model=name,
-        base_url=OPENROUTER_BASE_URL,
-        api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
+        model=own,
+        api_key=SecretStr(os.environ["OPENAI_API_KEY"]),
         reasoning_effort=None if effort == "default" else effort,
+        **settings,
+    )
+
+
+def or_openai(primary: Runnable, backup: Runnable | None, given: Any) -> Any:
+    """The primary model's answer; when OpenRouter's limit is used up and there's
+    a backup on OpenAI, the backup's instead. Every call tries OpenRouter first."""
+    try:
+        return primary.invoke(given)
+    except Exception as error:
+        if backup is None or not exhausted(error):
+            raise
+        log.warning("OpenRouter's limit is used up (%s): asking OpenAI", error)
+        return backup.invoke(given)
+
+
+def model(version: dict[str, Any], on_openai: bool = False) -> ChatOpenAI:
+    """The chat model for a version of the configuration, on OpenRouter or OpenAI."""
+    name, effort = model_settings(version)
+    return chat(
+        name,
+        effort,
+        on_openai,
         timeout=120,
         max_retries=3,
         max_completion_tokens=8192,
     )
 
 
-def checker() -> Runnable:
+def backup(version: dict[str, Any]) -> ChatOpenAI | None:
+    """The version's model on OpenAI, for when OpenRouter's limit is used up; none
+    without OPENAI_API_KEY."""
+    return model(version, on_openai=True) if os.getenv("OPENAI_API_KEY") else None
+
+
+def checker(on_openai: bool = False) -> Runnable:
     """The model that checks a claim for hidden instructions, with Structured Outputs:
     GPT-6 Luna at none, or MODEL_NAME's model. The raw reply comes too, for its cost.
     """
     name, effort = model_settings({"model": screen.MODEL, "reasoning_effort": "none"})
-    llm = ChatOpenAI(
-        model=name,
-        base_url=OPENROUTER_BASE_URL,
-        api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=None if effort == "default" else effort,
-        timeout=120,
-        max_retries=3,
-    )
+    if on_openai:
+        name, effort = screen.MODEL, "none"
+    llm = chat(name, effort, on_openai, timeout=120, max_retries=3)
     return llm.with_structured_output(screen.Screening, include_raw=True)
 
 
@@ -184,8 +234,9 @@ def screen_claim(state: ClaimState, config: RunnableConfig) -> dict[str, Any]:
     run_id = config.get("configurable", {}).get("run_id")
     found = screen.messages(read_claim(claim_id))
     screening = None
+    backup_checker = checker(on_openai=True) if os.getenv("OPENAI_API_KEY") else None
     for _ in range(screen.ATTEMPTS):
-        answer = checker().invoke(found)
+        answer = or_openai(checker(), backup_checker, found)
         record_usage(claim_id, run_id, answer["raw"])
         screening = answer["parsed"]
         if screening is not None:
@@ -309,12 +360,14 @@ def build(
     saver: BaseCheckpointSaver,
     instructions: str,
     memory_store: BaseStore | None = None,
+    backup_llm: BaseChatModel | None = None,
 ) -> CompiledStateGraph:
     """The claim agent's graph: the security check, agent and tools, then pay or
     pause for a handler, and last remember the claim. With a memory, the model can
     search it."""
     tool_list = tools.WITH_MEMORY if memory_store else tools.TOOLS
     model_with_tools = llm.bind_tools(tool_list)
+    backup_with_tools = backup_llm.bind_tools(tool_list) if backup_llm else None
     system = SystemMessage(instructions)
 
     def remember(state: ClaimState) -> dict[str, Any]:
@@ -336,7 +389,9 @@ def build(
         """Call the model with the conversation so far, and record its steps."""
         if state["model_calls"] >= MAX_MODEL_CALLS:
             raise RuntimeError(f"it made more than {MAX_MODEL_CALLS} model calls")
-        reply = model_with_tools.invoke([system, *state["messages"]])
+        reply = or_openai(
+            model_with_tools, backup_with_tools, [system, *state["messages"]]
+        )
         run_id = config.get("configurable", {}).get("run_id")
         record_usage(state["claim_id"], run_id, reply)
         for text, kind in describe(reply):
@@ -533,7 +588,11 @@ def work(claim_id: str, run_id: int | None, llm: BaseChatModel | None) -> str:
         # Memory is for the queue's claims, never an evaluation's copies.
         remembers = customers.store() if claim["evaluation_id"] is None else None
         graph = build(
-            llm or model(version), checkpointer(), version["instructions"], remembers
+            llm or model(version),
+            checkpointer(),
+            version["instructions"],
+            remembers,
+            None if llm else backup(version),
         )
         begin = carry_on(graph, settings, claim)
         # A decided claim is only carried on to end a thread left waiting for its

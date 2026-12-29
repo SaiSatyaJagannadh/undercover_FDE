@@ -19,6 +19,7 @@ from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
     after_model,
     before_model,
+    wrap_model_call,
 )
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
@@ -28,7 +29,6 @@ from langchain_openai import ChatOpenAI
 from langfuse.langchain import CallbackHandler
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
-from pydantic import SecretStr
 
 from agent import api, dispatcher, improver_api, main
 from agent.improver_api import Refused
@@ -67,14 +67,14 @@ Follow your recipe one step at a time.
 """
 
 
-def model() -> ChatOpenAI:
-    """GPT-6 Luna at medium, or MODEL_NAME's model; one tool call to a reply."""
-    name = os.getenv("MODEL_NAME")
-    return ChatOpenAI(
-        model=name or MODEL,
-        base_url=main.OPENROUTER_BASE_URL,
-        api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=None if name else "medium",
+def model(on_openai: bool = False) -> ChatOpenAI:
+    """GPT-6 Luna at medium, or MODEL_NAME's model; one tool call to a reply. On
+    OpenAI, always GPT-6 Luna at medium."""
+    name = None if on_openai else os.getenv("MODEL_NAME")
+    return main.chat(
+        name or MODEL,
+        "default" if name else "medium",
+        on_openai,
         # OpenRouter reserves credit for the longest reply allowed; keep it modest.
         max_completion_tokens=16_000,
         timeout=300,
@@ -198,6 +198,17 @@ def build(
             cost = reply.response_metadata.get("token_usage", {}).get("cost") or 0.0
             improver_api.record_cost(round_id, cost)
 
+    @wrap_model_call
+    def or_openai(request: Any, handler: Any) -> Any:
+        """OpenRouter first, every call; OpenAI when OpenRouter's limit is used up."""
+        try:
+            return handler(request)
+        except Exception as error:
+            if not os.getenv("OPENAI_API_KEY") or not main.exhausted(error):
+                raise
+            main.log.warning("OpenRouter's limit is used up (%s): asking OpenAI", error)
+            return handler(request.override(model=model(on_openai=True)))
+
     approval = {"allowed_decisions": ["approve", "reject"]}
     return create_agent(
         model=llm or model(),
@@ -205,6 +216,7 @@ def build(
         system_prompt=INSTRUCTIONS.format(recipe=recipe),
         middleware=[
             unless_stopped,
+            or_openai,
             record_cost,
             ModelCallLimitMiddleware(thread_limit=MAX_MODEL_CALLS),
             HumanInTheLoopMiddleware(

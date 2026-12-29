@@ -31,6 +31,7 @@ from agent import api, dispatcher, improver, improver_api, main
 # The agent's secrets: on Runtime, credentials in AgentCore Identity, each fetched
 # into the setting of its name; on a laptop, .env puts them there.
 CREDENTIALS = ("OPENROUTER_API_KEY", "UNDERCOVER_API_KEY", "DATABASE_URL")
+OPTIONAL = "OPENAI_API_KEY"
 log = logging.getLogger("undercover")
 app = BedrockAgentCoreApp()
 
@@ -96,6 +97,10 @@ def get_ready() -> None:
             random.seed()
             for name in CREDENTIALS:
                 os.environ[name] = fetch(name)
+            # The OpenAI key is optional: the agent asks OpenAI only when
+            # OpenRouter's limit is used up.
+            if os.getenv(f"AGENTCORE_CREDENTIAL_{OPTIONAL}_NAME"):
+                os.environ[OPTIONAL] = fetch(OPTIONAL)
         if not os.getenv("UNDERCOVER_API_KEY"):
             raise RuntimeError("UNDERCOVER_API_KEY is missing: add it to .env")
         url = os.getenv("DATABASE_URL")

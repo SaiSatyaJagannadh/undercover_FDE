@@ -12,6 +12,7 @@ def database(tmp_path, monkeypatch):
     # Tests never reach Supabase, Langfuse or the agent's service.
     for name in [
         "DATABASE_URL",
+        "OPENAI_API_KEY",
         "LANGFUSE_PUBLIC_KEY",
         "LANGFUSE_SECRET_KEY",
         "LANGFUSE_BASE_URL",
@@ -23,6 +24,7 @@ def database(tmp_path, monkeypatch):
         "AGENTCORE_CREDENTIAL_OPENROUTER_API_KEY_NAME",
         "AGENTCORE_CREDENTIAL_UNDERCOVER_API_KEY_NAME",
         "AGENTCORE_CREDENTIAL_DATABASE_URL_NAME",
+        "AGENTCORE_CREDENTIAL_OPENAI_API_KEY_NAME",
     ]:
         monkeypatch.delenv(name, raising=False)
     # Nothing listens on port 1, so a sign-off's call to the agent always fails.

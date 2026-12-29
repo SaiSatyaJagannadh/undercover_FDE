@@ -124,7 +124,7 @@ class Checker:
 def checker(monkeypatch):
     """The security check passes every claim unless a test says otherwise."""
     passing = Checker()
-    monkeypatch.setattr(main, "checker", lambda: passing)
+    monkeypatch.setattr(main, "checker", lambda on_openai=False: passing)
     return passing
 
 
