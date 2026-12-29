@@ -1,48 +1,125 @@
-"""The backend's calls to the agent's service, which works claims and runs.
+"""The app's calls to the agent, an AgentCore app: each a payload naming an operation.
 
-The dashboard reaches the service only through these calls.
+On a laptop the payload is posted to the agent's /invocations at UNDERCOVER_AGENT,
+with the agent's key. With UNDERCOVER_AGENT_RUNTIME set to the runtime's ARN, it goes
+to AgentCore Runtime instead, in a new session for each request. Either way, one
+attempt and no retries, since a retried call could start the same work twice.
 """
 
+import json
 import logging
 import os
+import uuid
 from typing import Any
 
+import boto3
 import httpx
+from botocore.config import Config
+from botocore.exceptions import (
+    ClientError,
+    NoCredentialsError,
+    ParamValidationError,
+)
+from botocore.exceptions import (
+    ConnectionError as NeverConnected,
+)
 from fastapi import HTTPException
 
-AGENT_URL = "http://127.0.0.1:8002"
+AGENT_URL = "http://127.0.0.1:8080"
 log = logging.getLogger("undercover")
+UNSURE = (
+    "The agent didn't answer in time. Reload the page to see whether it went through."
+)
 
 
-def post(path: str, body: dict[str, Any] | None = None) -> httpx.Response:
-    url = os.getenv("UNDERCOVER_AGENT", AGENT_URL)
-    return httpx.post(f"{url}{path}", json=body, timeout=5)
+class NotTaken(Exception):
+    """The agent didn't take the work: the request never got there, the answer was
+    an error, or the agent refused."""
+
+    def __init__(self, reason: str, refused: bool = False) -> None:
+        super().__init__(reason)
+        self.reason, self.refused = reason, refused
 
 
-def tell(path: str) -> None:
-    """Tell the agent's service something that stands whether or not it hears."""
+class MaybeTaken(Exception):
+    """The request was sent, then something went wrong: the work may have started."""
+
+
+def on_laptop(payload: dict[str, Any]) -> Any:
+    url = os.getenv("UNDERCOVER_AGENT") or AGENT_URL
+    key = os.getenv("UNDERCOVER_API_KEY", "")
     try:
-        response = post(path)
+        response = httpx.post(
+            f"{url}/invocations",
+            json=payload,
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=10,
+        )
+    except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+        raise NotTaken("The agent isn't running") from error
     except httpx.HTTPError as error:
-        log.warning("The agent's service could not be reached: %s", error)
-        return
+        raise MaybeTaken(str(error)) from error
     if not response.is_success:
-        log.warning("The agent's service refused %s: %s", path, response.text)
+        raise NotTaken(f"The agent answered {response.status_code}: {response.text}")
+    try:
+        return response.json()
+    except json.JSONDecodeError as error:
+        raise MaybeTaken("The agent's answer was cut off") from error
+
+
+def on_runtime(arn: str, payload: dict[str, Any]) -> Any:
+    client = boto3.client(
+        "bedrock-agentcore",
+        config=Config(
+            retries={"total_max_attempts": 1}, connect_timeout=5, read_timeout=20
+        ),
+    )
+    try:
+        response = client.invoke_agent_runtime(
+            agentRuntimeArn=arn,
+            runtimeSessionId=f"undercover-{uuid.uuid4()}",
+            payload=json.dumps(payload),
+        )
+    except (NeverConnected, NoCredentialsError, ParamValidationError) as error:
+        raise NotTaken(f"The agent couldn't be reached: {error}") from error
+    except ClientError as error:
+        raise NotTaken(f"The agent's runtime answered: {error}") from error
+    except Exception as error:
+        raise MaybeTaken(str(error)) from error
+    try:
+        return json.loads(response["response"].read())
+    except Exception as error:
+        raise MaybeTaken("The agent's answer was cut off") from error
+
+
+def send(payload: dict[str, Any]) -> dict[str, Any]:
+    """Send a payload to the agent and return its acceptance, or raise."""
+    arn = os.getenv("UNDERCOVER_AGENT_RUNTIME")
+    answer = on_runtime(arn, payload) if arn else on_laptop(payload)
+    if "refused" in answer:
+        raise NotTaken(answer["refused"], refused=True)
+    return answer
+
+
+def start(payload: dict[str, Any]) -> dict[str, Any]:
+    """Ask the agent to take some work, passing on a refusal as a 409."""
+    try:
+        return send(payload)
+    except NotTaken as error:
+        raise HTTPException(409 if error.refused else 503, error.reason) from error
+    except MaybeTaken as error:
+        raise HTTPException(504, UNSURE) from error
+
+
+def tell(payload: dict[str, Any]) -> None:
+    """Tell the agent something that stands whether or not it hears."""
+    try:
+        send(payload)
+    except (NotTaken, MaybeTaken) as error:
+        log.warning("The agent didn't take %s: %s", payload["operation"], error)
 
 
 def resume(claim_id: str) -> None:
     """Ask the agent to resume a paused claim. The handler's answer stands whether
     or not it hears; a claim it never resumes isn't saved to memory."""
-    tell(f"/claims/{claim_id}/resume")
-
-
-def start(path: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Ask the service to start a dispatch or evaluation, relaying a refusal."""
-    try:
-        response = post(path, body)
-    except httpx.HTTPError as error:
-        raise HTTPException(503, "The agent's service isn't running") from error
-    if response.status_code == httpx.codes.CONFLICT:
-        raise HTTPException(409, response.json()["detail"])
-    response.raise_for_status()
-    return response.json()
+    tell({"operation": "resume_claim", "claim_id": claim_id})

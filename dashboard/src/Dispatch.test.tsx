@@ -75,7 +75,7 @@ it("shows no dispatch before the first one", async () => {
 it("starts a dispatch with N claim agents", async () => {
   const fetchMock = stubApi({
     "/api/claims": [summary],
-    "/api/dispatches": { status: "starting" },
+    "/api/dispatches": { accepted: true },
   });
   render(<App />);
   const n = await screen.findByLabelText("Claim agents at once");
@@ -99,7 +99,7 @@ it("says why a dispatch did not start", async () => {
   stubApi({ "/api/claims": [summary] });
   render(<App />);
   const start = await screen.findByRole("button", { name: "Start a dispatch" });
-  const refusal = { detail: "The agent's service isn't running" };
+  const refusal = { detail: "The agent isn't running" };
   vi.stubGlobal(
     "fetch",
     vi.fn(() =>
@@ -107,9 +107,7 @@ it("says why a dispatch did not start", async () => {
     ),
   );
   fireEvent.click(start);
-  expect(
-    await screen.findByText("The agent's service isn't running"),
-  ).toBeDefined();
+  expect(await screen.findByText("The agent isn't running")).toBeDefined();
 });
 
 it("resets worked claims back to the queue", async () => {

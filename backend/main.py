@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
@@ -714,7 +714,7 @@ def add_run_claims(conn: Connection, run_id: int, claims: list[str]) -> None:
 @app.post("/api/dispatches", operation_id="start_dispatch")
 def start_dispatch(start: DispatchStart, _: Handler) -> dict[str, Any]:
     """Ask the agent's service to dispatch the queue with N claim agents at once."""
-    return agent_service.start("/dispatches", start.model_dump())
+    return agent_service.start({"operation": "start_dispatch", **start.model_dump()})
 
 
 @app.post("/api/dispatches/stop", operation_id="stop_dispatch")
@@ -771,7 +771,7 @@ def reset_claims(reset: ClaimsReset, conn: Conn, _: Handler) -> dict[str, int]:
 @app.post("/api/evaluations", operation_id="start_evaluation")
 def start_evaluation(start: EvaluationStart, _: Handler) -> dict[str, Any]:
     """Ask the agent's service to evaluate a labelled set with N claim agents."""
-    return agent_service.start("/evaluations", start.model_dump())
+    return agent_service.start({"operation": "start_evaluation", **start.model_dump()})
 
 
 @app.get("/api/evaluations", operation_id="list_evaluations", dependencies=SIGNED_IN)
@@ -2029,18 +2029,17 @@ def start_round(handler: Handler, conn: Conn) -> dict[str, Any]:
     still_open = list_rounds(conn)["open"]
     if still_open:
         raise HTTPException(409, f"Round {still_open} is still open")
-    return agent_service.start("/rounds", {"handler_id": handler["handler_id"]})
+    return agent_service.start(
+        {"operation": "start_round", "handler_id": handler["handler_id"]}
+    )
 
 
 @app.post("/api/rounds/{round_id}/stop", operation_id="stop_round")
-def stop_round(
-    round_id: int, handler: Handler, conn: Conn, tasks: BackgroundTasks
-) -> dict[str, Any]:
-    """Stop an open round; the agent's service starts nothing more for it."""
+def stop_round(round_id: int, handler: Handler, conn: Conn) -> dict[str, Any]:
+    """Stop an open round; the agent records nothing more for it."""
     senior(handler, "stop a round")
     open_round(conn, round_id)
     end_round(conn, round_id, "stopped", f"Stopped by {handler['name']}")
-    tasks.add_task(agent_service.tell, f"/rounds/{round_id}/stop")
     return round_row(conn, round_id)
 
 
@@ -2056,8 +2055,13 @@ def decide(
     if open_round(conn, round_id)["proposal"] is None:
         raise HTTPException(409, f"Round {round_id} has no proposal waiting")
     return agent_service.start(
-        f"/rounds/{round_id}/decision",
-        {"decision": decision, "message": message, "handler_id": handler["handler_id"]},
+        {
+            "operation": "decide_proposal",
+            "round_id": round_id,
+            "decision": decision,
+            "message": message,
+            "handler_id": handler["handler_id"],
+        }
     )
 
 

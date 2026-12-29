@@ -37,7 +37,9 @@ def test_a_send_back_keeps_the_decision_with_its_note(client, monkeypatch):
     monkeypatch.setattr(
         agent_service.httpx,
         "post",
-        lambda url, **_: calls.append(url) or httpx.Response(200, json={}),
+        lambda url, json, **_: (
+            calls.append((url, json)) or httpx.Response(200, json={"accepted": True})
+        ),
     )
     decide(client, payout=1250.0)
     answered = send_back(client).json()
@@ -53,7 +55,12 @@ def test_a_send_back_keeps_the_decision_with_its_note(client, monkeypatch):
     assert (
         answered["steps"][-1]["text"] == f"Sent back by Dana Whitfield: {NOTE['note']}"
     )
-    assert calls == ["http://127.0.0.1:1/claims/CLM-1001/resume"]
+    assert calls == [
+        (
+            "http://127.0.0.1:1/invocations",
+            {"operation": "resume_claim", "claim_id": "CLM-1001"},
+        )
+    ]
 
 
 def test_the_send_back_s_refusals(client):

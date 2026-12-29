@@ -1,4 +1,3 @@
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -106,15 +105,14 @@ def test_an_evaluation_left_running_is_stopped(client):
 def test_starting_an_evaluation_passes_the_set_to_the_service(client, monkeypatch):
     calls = []
 
-    def service(path, body=None):
-        calls.append((path, body))
-        request = httpx.Request("POST", f"http://agent{path}")
-        return httpx.Response(200, json={"status": "starting"}, request=request)
+    def send(payload):
+        calls.append(payload)
+        return {"accepted": True}
 
-    monkeypatch.setattr(agent_service, "post", service)
+    monkeypatch.setattr(agent_service, "send", send)
     body = {"n": 25, "dataset": "held_out", "tiny": True}
-    assert client.post("/api/evaluations", json=body).json() == {"status": "starting"}
-    assert calls == [("/evaluations", body)]
+    assert client.post("/api/evaluations", json=body).json() == {"accepted": True}
+    assert calls == [{"operation": "start_evaluation", **body}]
     wrong = {**body, "dataset": "queue"}
     assert client.post("/api/evaluations", json=wrong).status_code == 422
 

@@ -41,7 +41,7 @@ test("a senior handler approves the improver's change, then stops the round", as
         (await (await request.get(`${E2E_AGENT}/calls`)).json()) as string[],
     )
     .toContainEqual(
-      `/rounds/${String(round_id)}/decision {"decision":"approve","message":"","handler_id":"HND-01"}`,
+      `{"operation":"decide_proposal","round_id":${String(round_id)},"decision":"approve","message":"","handler_id":"HND-01"}`,
     );
 
   // The agent's service records the decision and the improver saves the version.

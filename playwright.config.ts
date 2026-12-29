@@ -26,6 +26,7 @@ export default defineConfig({
         UNDERCOVER_DB: "e2e.db",
         UNDERCOVER_RESET: "1",
         UNDERCOVER_AGENT: E2E_AGENT,
+        UNDERCOVER_AGENT_RUNTIME: "",
         VITE_SUPABASE_URL: E2E_AUTH,
         OPENROUTER_DECISIONS_URL: E2E_JUDGE,
         OPENROUTER_API_KEY: "e2e",

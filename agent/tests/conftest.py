@@ -1,5 +1,6 @@
 import json
 import re
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,10 +11,13 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agent import api as http
-from agent import main, mcp_client, screen
+from agent import entrypoint, main, mcp_client, screen
 from backend.main import app
 from context import server
-from signins import AGENT, as_handler
+from signins import AGENT, API_KEY, as_handler
+
+# The bearer token the app sends the agent off Runtime.
+BEARER = {"Authorization": f"Bearer {API_KEY}"}
 
 
 class StubModel(GenericFakeChatModel):
@@ -181,3 +185,27 @@ class ClaimModel(BaseChatModel):
         self.fail(claim_id, call)
         reply = script(claim_id, self.payout)[call]
         return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+@pytest.fixture(autouse=True)
+def fresh_agent(monkeypatch):
+    """Each test's agent gets ready on its first request, as a new process would."""
+    monkeypatch.setitem(entrypoint.ready, "done", False)
+    monkeypatch.setitem(entrypoint.ready, "cleaned_up", False)
+
+
+def settle() -> None:
+    """Wait until the agent's work in the background has ended."""
+    for _ in range(1000):
+        if not entrypoint.app.get_async_task_info()["active_count"]:
+            return
+        time.sleep(0.01)
+    raise AssertionError("the agent's work never ended")
+
+
+def invoke(payload, headers=BEARER):
+    """Send the agent a payload, as the app does off Runtime, and wait for its work."""
+    with TestClient(entrypoint.app) as agent:
+        reply = agent.post("/invocations", json=payload, headers=headers)
+    settle()
+    return reply

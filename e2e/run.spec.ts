@@ -11,7 +11,9 @@ test("starting a dispatch reaches the agent's service with N and its claims", as
   await page.getByRole("button", { name: "Start a dispatch" }).click();
   await expect(page.getByText("Started.")).toBeVisible();
   const calls = await request.get(`${E2E_AGENT}/calls`);
-  expect(await calls.json()).toContain('/dispatches {"n":7,"claims":6}');
+  expect(await calls.json()).toContain(
+    '{"operation":"start_dispatch","n":7,"claims":6}',
+  );
 });
 
 test("the queue page shows the latest dispatch and its summary", async ({

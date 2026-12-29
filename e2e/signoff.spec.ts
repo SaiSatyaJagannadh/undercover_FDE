@@ -56,7 +56,9 @@ test("a handler signs off an approval over the limit", async ({
     page.getByText("Signed off by Dana Whitfield and paid $1,150.00"),
   ).toBeVisible();
   const calls = await request.get(`${E2E_AGENT}/calls`);
-  expect(await calls.json()).toContain("/claims/CLM-1002/resume");
+  expect(await calls.json()).toContain(
+    '{"operation":"resume_claim","claim_id":"CLM-1002"}',
+  );
 });
 
 test("a senior handler sends an approval back with a note", async ({
@@ -82,7 +84,9 @@ test("a senior handler sends an approval back with a note", async ({
     page.getByText(`Sent back by Dana Whitfield: ${note}`),
   ).toBeVisible();
   const calls = await request.get(`${E2E_AGENT}/calls`);
-  expect(await calls.json()).toContain("/claims/CLM-1006/resume");
+  expect(await calls.json()).toContain(
+    '{"operation":"resume_claim","claim_id":"CLM-1006"}',
+  );
   // Sent back once: it no longer waits for sign-off.
   const again = await request.post(`${claim}/send-back`, {
     data: { note },

@@ -384,7 +384,8 @@ def pool(url: str) -> ConnectionPool[Any]:
         timeout=300,
         kwargs={
             "autocommit": True,
-            "prepare_threshold": 0,
+            # No prepared statements, which the transaction pooler (port 6543) refuses.
+            "prepare_threshold": None,
             "row_factory": dict_row,
             "options": f"-c search_path={SCHEMA}",
         },

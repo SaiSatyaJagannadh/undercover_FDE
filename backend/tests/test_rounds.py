@@ -76,7 +76,7 @@ def test_the_estimate_scales_an_untried_model_by_the_larger_price_ratio():
 
 def test_only_a_senior_handler_starts_stops_or_decides_a_round(client, monkeypatch):
     started = []
-    monkeypatch.setattr(agent_service, "start", lambda path, body: started.append(path))
+    monkeypatch.setattr(agent_service, "start", started.append)
     marcus = as_handler(MARCUS)
     assert client.post("/api/rounds", headers=marcus).status_code == 403
     round_id = new_round(client)
@@ -93,7 +93,9 @@ def test_only_a_senior_handler_starts_stops_or_decides_a_round(client, monkeypat
 
 
 def test_a_rejection_needs_a_reason_and_a_proposal(client, monkeypatch):
-    monkeypatch.setattr(agent_service, "start", lambda path, body: {"status": path})
+    monkeypatch.setattr(
+        agent_service, "start", lambda payload: {"status": payload["operation"]}
+    )
     round_id = new_round(client)
     assert client.post(f"/api/rounds/{round_id}/approve").status_code == 409
     proposal = {"kind": "change", "args": {"instructions": "New", "model": "m"}}
@@ -101,7 +103,7 @@ def test_a_rejection_needs_a_reason_and_a_proposal(client, monkeypatch):
     blank = client.post(f"/api/rounds/{round_id}/reject", json={"message": " "})
     assert blank.status_code == 422
     sent = client.post(f"/api/rounds/{round_id}/reject", json={"message": "Too vague"})
-    assert sent.json() == {"status": f"/rounds/{round_id}/decision"}
+    assert sent.json() == {"status": "decide_proposal"}
     page = client.get("/api/rounds").json()
     assert page["open"] == round_id
     assert page["current"] == 1
@@ -114,7 +116,6 @@ def test_a_rejection_needs_a_reason_and_a_proposal(client, monkeypatch):
 def test_a_stopped_round_records_nothing_more_and_rolls_back_its_version(
     client, monkeypatch
 ):
-    monkeypatch.setattr(agent_service, "tell", lambda path: None)
     round_id = new_round(client)
     change = {
         "instructions": "Better",

@@ -13,7 +13,7 @@ test("starting an evaluation reaches the agent's service with the set", async ({
   await expect(page.getByText("Started.")).toBeVisible();
   const calls = await request.get(`${E2E_AGENT}/calls`);
   expect(await calls.json()).toContain(
-    '/evaluations {"n":5,"dataset":"held_out","tiny":true}',
+    '{"operation":"start_evaluation","n":5,"dataset":"held_out","tiny":true}',
   );
 });
 

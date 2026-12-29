@@ -1,9 +1,7 @@
 """The claim graph pauses for a handler's answer, and resumes with it."""
 
-from fastapi.testclient import TestClient
-
-from agent import gateway, main, service, tools
-from agent.tests.conftest import script, stub
+from agent import gateway, main, tools
+from agent.tests.conftest import invoke, script, stub
 from agent.tests.test_memory import StandInMemory, memory_on
 from signins import AGENT, as_handler
 
@@ -66,7 +64,7 @@ def test_a_resume_after_a_sign_off_ends_the_work_and_saves_it(api, monkeypatch):
 
 
 def test_resume_claim_refuses_a_claim_that_isn_t_paused(api):
-    with TestClient(service.app) as agent:
-        refused = agent.post("/claims/CLM-1001/resume")
-    assert refused.status_code == 409
-    assert refused.json()["detail"] == "CLM-1001 isn't waiting for a handler's answer"
+    refused = invoke({"operation": "resume_claim", "claim_id": "CLM-1001"})
+    assert refused.json() == {
+        "refused": "CLM-1001 isn't waiting for a handler's answer"
+    }

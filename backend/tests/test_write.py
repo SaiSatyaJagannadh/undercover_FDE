@@ -86,7 +86,9 @@ def test_over_the_limit_waits_for_sign_off_which_pays_it(client, monkeypatch):
     monkeypatch.setattr(
         agent_service.httpx,
         "post",
-        lambda url, **_: calls.append(url) or httpx.Response(200, json={}),
+        lambda url, json, **_: (
+            calls.append((url, json)) or httpx.Response(200, json={"accepted": True})
+        ),
     )
     assert decide(client, payout=1250.0).json()["status"] == "waiting_for_signoff"
     assert pay(client, 1250.0).status_code == 403
@@ -102,7 +104,12 @@ def test_over_the_limit_waits_for_sign_off_which_pays_it(client, monkeypatch):
         "Signed off by Dana Whitfield and paid $1,250.00"
     )
     # The agent is asked once to carry on; a second sign-off is refused.
-    assert calls == ["http://127.0.0.1:1/claims/CLM-1001/resume"]
+    assert calls == [
+        (
+            "http://127.0.0.1:1/invocations",
+            {"operation": "resume_claim", "claim_id": "CLM-1001"},
+        )
+    ]
     assert sign_off(client).status_code == 409
     assert len(calls) == 1
 
@@ -110,7 +117,7 @@ def test_over_the_limit_waits_for_sign_off_which_pays_it(client, monkeypatch):
 def test_a_sign_off_stands_when_the_agent_can_t_be_reached(client, caplog):
     decide(client, payout=1250.0)
     assert sign_off(client).json()["status"] == "decided"
-    assert "could not be reached" in caplog.text
+    assert "The agent didn't take resume_claim" in caplog.text
 
 
 def test_a_payment_over_the_limit_is_refused_on_any_claim(client):

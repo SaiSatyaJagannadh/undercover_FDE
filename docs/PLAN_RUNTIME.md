@@ -40,10 +40,10 @@ The platform team's files are in `setup/setup_week3day4/`; phase 3 moves them to
 - `backend/agent_service.py`: posts the payload to `UNDERCOVER_AGENT/invocations` (default `http://127.0.0.1:8080`, 10 seconds, the key as a bearer token), or with `UNDERCOVER_AGENT_RUNTIME` set, `invoke_agent_runtime` in a new session (one attempt, 5 seconds to connect, 20 to read). Never sent, not connected, an error answer or a refusal: not taken. Anything else after sending: changes nothing, and the handler is told to reload.
 - The pool: `prepare_threshold=None`. `npm run dev` serves `agent.entrypoint:app` with uvicorn on 127.0.0.1:8080 with reload; `agent/service.py` goes.
 - `pyproject.toml`: `bedrock-agentcore` in the dependencies; a `runtime` group with what the agent needs; `boto3` in `server`; ruff and pyright cover `runtime/`; `npm run check:runtime`. pytest and the end-to-end backend blank `UNDERCOVER_AGENT_RUNTIME`. The end-to-end stand-in answers `/invocations` and `/ping`.
-- [ ] Tests through Starlette's `TestClient`: importing opens nothing; on Runtime the first request fetches each credential once; each operation accepts and refuses; a missing input; the ping busy then healthy after the work ends or fails; the key refused off Runtime, let through on Runtime; health without the key
-- [ ] Tests of the app's two routes: the key, the session id, the payload, an acceptance, a refusal, a failed connection, an error answer, a timeout or cut-off answer that changes nothing
-- [ ] `uv run --env-file .env --isolated --only-group runtime python -m runtime.main` answers `{"operation": "health"}` with `{"healthy": true}` on port 8080
-- [ ] `npm run check` green (with `check:runtime`); commit and push
+- [x] Tests through Starlette's `TestClient`: importing opens nothing; on Runtime the first request fetches each credential once; each operation accepts and refuses; a missing input; the ping busy then healthy after the work ends or fails; the key refused off Runtime, let through on Runtime; health without the key
+- [x] Tests of the app's two routes: the key, the session id, the payload, an acceptance, a refusal, a failed connection, an error answer, a timeout or cut-off answer that changes nothing
+- [x] `uv run --env-file .env --isolated --only-group runtime python -m runtime.main` answers `{"operation": "health"}` with `{"healthy": true}` on port 8080
+- [x] `npm run check` green (with `check:runtime`); commit and push
 
 ## Phase 4: The app keeps one run at a time
 

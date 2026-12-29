@@ -1,4 +1,3 @@
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -177,31 +176,28 @@ def test_the_queue_shows_timing_and_reason(client):
 def test_starting_a_dispatch_needs_the_agents_service(client):
     refused = client.post("/api/dispatches", json={"n": 3, "claims": 3})
     assert refused.status_code == 503
-    assert refused.json()["detail"] == "The agent's service isn't running"
+    assert refused.json()["detail"] == "The agent isn't running"
 
 
 def test_starting_a_dispatch_passes_n_and_relays_a_refusal(client, monkeypatch):
     calls = []
 
-    def service(path, body=None):
-        calls.append((path, body))
-        request = httpx.Request("POST", f"http://agent{path}")
+    def send(payload):
+        calls.append(payload)
         if len(calls) > 1:
-            return httpx.Response(
-                409, json={"detail": "A dispatch is running"}, request=request
-            )
-        return httpx.Response(200, json={"status": "starting"}, request=request)
+            raise agent_service.NotTaken("A dispatch is running", refused=True)
+        return {"accepted": True}
 
-    monkeypatch.setattr(agent_service, "post", service)
+    monkeypatch.setattr(agent_service, "send", send)
     assert client.post("/api/dispatches", json={"n": 5, "claims": 6}).json() == {
-        "status": "starting"
+        "accepted": True
     }
     refused = client.post("/api/dispatches", json={"n": 5, "claims": 6})
     assert (refused.status_code, refused.json()["detail"]) == (
         409,
         "A dispatch is running",
     )
-    assert calls[0] == ("/dispatches", {"n": 5, "claims": 6})
+    assert calls[0] == {"operation": "start_dispatch", "n": 5, "claims": 6}
 
 
 def decide(client, claim_id, decision, payout):

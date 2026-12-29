@@ -1,9 +1,7 @@
 """A decision sent back with a note is decided again by the agent."""
 
-from fastapi.testclient import TestClient
-
-from agent import dispatcher, main, service
-from agent.tests.conftest import script, stub
+from agent import dispatcher, main
+from agent.tests.conftest import invoke, script, stub
 from agent.tests.test_memory import StandInMemory, memory_on
 from agent.tests.test_pause import thread
 from signins import AGENT, as_handler
@@ -60,10 +58,9 @@ def test_a_new_decision_over_the_limit_waits_for_sign_off_again(api):
 def test_the_resume_takes_the_claim_and_a_dispatch_then_leaves_it(api, monkeypatch):
     sent_back(api)
     monkeypatch.setattr(main, "model", lambda _: stub(*script(payout=900.0)[3:]))
-    with TestClient(service.app) as agent:
-        assert agent.post("/claims/CLM-1001/resume").json() == {"status": "resuming"}
-        refused = agent.post("/claims/CLM-1001/resume")
-    assert refused.status_code == 409
+    resume = {"operation": "resume_claim", "claim_id": "CLM-1001"}
+    assert invoke(resume).json() == {"accepted": True}
+    assert "refused" in invoke(resume).json()
     assert api.get("/api/claims/CLM-1001").json()["status"] == "decided"
     # Taken once: a dispatch asking after the resume gets nothing.
     taken = api.post(
