@@ -10,6 +10,27 @@ This is the repo that accompanies the course. UnderCover is a fictional travel i
 
 _If you're looking at this in VS Code or Cursor, right-click `README.md` in the Explorer on the left and choose **Open Preview** to see it formatted._
 
+## What I built
+
+The full UnderCover claims platform, live on AWS. A FastAPI backend and a React dashboard run on Lambda. A swarm of LangGraph claim agents and the UnderCover Copilot run on Amazon Bedrock AgentCore Runtime, behind an AgentCore Gateway with a Cedar policy. The data and sign-in are in Supabase, and each agent has its own AgentCore Memory.
+
+- **[ARCHITECTURE.md](ARCHITECTURE.md)**: the design, every part, the tech stack and how requests flow
+- **The Copilot:** a chat in the dashboard that works the queue, explains claims, sends decisions back and signs payouts off, always as the signed-in handler and only after they confirm
+
+![The UnderCover dashboard with the Copilot](personal/week3day5_live.png)
+
+| Part      | Tech                                                                 |
+| --------- | -------------------------------------------------------------------- |
+| Backend   | FastAPI, SQLAlchemy, Supabase Postgres + Auth, on AWS Lambda         |
+| Dashboard | React 19, Vite, TypeScript                                           |
+| Agents    | LangChain, LangGraph (checkpoints, `interrupt`), MCP, OpenRouter     |
+| AWS       | AgentCore Runtime, Gateway, Policy, Memory and Identity; Lambda; CDK |
+| Quality   | pytest, ruff, pyright, vitest, ESLint, Playwright, pre-commit hooks  |
+
+```bash
+uv sync && npm install && npm run dev   # everything locally; npm run check runs every test
+```
+
 ## Key links
 
 - My curriculum of courses on Udemy: [edwarddonner.com/curriculum](https://edwarddonner.com/curriculum)
@@ -48,22 +69,27 @@ Commit your own changes before you switch branches. Your `.env` file isn't in gi
 ### Week 1: Become an AI Engineer
 
 **Day 1: Path to FDE**
+
 - The opening Colab: [Instant gratification](https://colab.research.google.com/drive/1tyDDXRnhdZll3dLpwuo_r3viQL4FzUwo?usp=sharing)
 - [setup/setup.ipynb](setup/setup.ipynb): the same notebook on your own computer, with your key in a `.env` file
 - [setup/INSTRUCTIONS.md](setup/INSTRUCTIONS.md): installing the tools and cloning this repo
 
 **Day 2: Frontier LLMs & Agents**
+
 - Lab: [labs/week1day2.ipynb](labs/week1day2.ipynb), or [labs/week1day2free.ipynb](labs/week1day2free.ipynb) on free models
 
 **Day 3: Coding Agents & ADLC**
+
 - Installing a coding agent: [setup/INSTRUCTIONS.md](setup/INSTRUCTIONS.md#week-1-day-3)
 - Your coding agent builds the pilot on `main` from the documents in [docs/](docs/)
 - My build: `git checkout week1day3-end`
 
 **Day 4: Open-Source, Local, Token Cost**
+
 - Lab: [labs/week1day4.ipynb](labs/week1day4.ipynb), or [labs/week1day4free.ipynb](labs/week1day4free.ipynb) on free models, or [labs/week1day4cpu.ipynb](labs/week1day4cpu.ipynb) for a computer without a GPU
 
 **Day 5: Harness Engineering**
+
 - To start from my build: `git checkout week1day5-start`
 - Lab 1: [labs/week1day5_lab1.ipynb](labs/week1day5_lab1.ipynb), the Claude Agent SDK
 - Lab 2: [labs/week1day5_lab2.ipynb](labs/week1day5_lab2.ipynb), Deep Agents, or [labs/week1day5_lab2free.ipynb](labs/week1day5_lab2free.ipynb) on free models
@@ -73,24 +99,29 @@ Commit your own changes before you switch branches. Your `.env` file isn't in gi
 ### Week 2: Become an AI Architect
 
 **Day 1: Agent Architecture, Evals, Observability**
+
 - Lab: [labs/week2day1.ipynb](labs/week2day1.ipynb), or [labs/week2day1free.ipynb](labs/week2day1free.ipynb) on free models
 
 **Day 2: Agentic RAG, MCP, Memory**
+
 - Lab: [labs/week2day2.ipynb](labs/week2day2.ipynb), or [labs/week2day2free.ipynb](labs/week2day2free.ipynb) on free models
 
 **Day 3: Durable State & Human in the Loop**
+
 - To start from my build: `git checkout week2day3-start`
 - Lab: [labs/week2day3.ipynb](labs/week2day3.ipynb), or [labs/week2day3free.ipynb](labs/week2day3free.ipynb) on free models
 - Product brief: [labs/week2day3_product_DURABLE.md](labs/week2day3_product_DURABLE.md), copied to `docs/DURABLE.md`
 - My build: `git checkout week2day3-end`, then `npm run seed` before your first `npm run dev`
 
 **Day 4: Agent Swarms**
+
 - To start from my build: `git checkout week2day4-start`
 - Lab: [labs/week2day4.ipynb](labs/week2day4.ipynb), or [labs/week2day4free.ipynb](labs/week2day4free.ipynb) on free models
 - Product brief: [labs/week2day4_product_SWARM.md](labs/week2day4_product_SWARM.md), copied to `docs/SWARM.md`
 - My build: `git checkout week2day4-end`
 
 **Day 5: Self-Improvement, RSI**
+
 - To start from my build: `git checkout week2day5-start`
 - Lab: [labs/week2day5.ipynb](labs/week2day5.ipynb), or [labs/week2day5free.ipynb](labs/week2day5free.ipynb) on free models
 - Product brief: [labs/week2day5_product_IMPROVE.md](labs/week2day5_product_IMPROVE.md), copied to `docs/IMPROVE.md`
@@ -101,9 +132,11 @@ Commit your own changes before you switch branches. Your `.env` file isn't in gi
 This week UnderCover goes into production on AWS, and the free route uses Render. To see what you're spending on AWS, run `uv run monitor.py`.
 
 **Day 1: AI Solutions Architect**
+
 - Lab: [labs/week3day1.ipynb](labs/week3day1.ipynb), setting up AWS, or [labs/week3day1free.ipynb](labs/week3day1free.ipynb), setting up Render
 
 **Day 2: Security, Guardrails, API Gateways**
+
 - To start from my build: `git checkout week3day2-start`
 - Lab 1: [labs/week3day2_lab1.ipynb](labs/week3day2_lab1.ipynb), or [labs/week3day2_lab1free.ipynb](labs/week3day2_lab1free.ipynb) on free models
 - Product brief: [labs/week3day2_product_SECURE.md](labs/week3day2_product_SECURE.md), copied to `docs/SECURE.md`
@@ -111,12 +144,14 @@ This week UnderCover goes into production on AWS, and the free route uses Render
 - Lab 2: [labs/week3day2_lab2.ipynb](labs/week3day2_lab2.ipynb) on AWS, or [labs/week3day2_lab2free.ipynb](labs/week3day2_lab2free.ipynb) on Render
 
 **Day 3: Enterprise Context Layer & Integrations**
+
 - To start from my build: `git checkout week3day3-start`
 - Product brief: [labs/week3day3_product_CONTEXT.md](labs/week3day3_product_CONTEXT.md), copied to `docs/CONTEXT.md`
 - My build: `git checkout week3day3-end`
 - Lab: [labs/week3day3.ipynb](labs/week3day3.ipynb) on AWS, or [labs/week3day3free.ipynb](labs/week3day3free.ipynb) on your own computer
 
 **Day 4: Production Deployment**
+
 - To start from my build: `git checkout week3day4-start`
 - Lab 1: [labs/week3day4_lab1.ipynb](labs/week3day4_lab1.ipynb), AgentCore Runtime
 - Product brief: [labs/week3day4_product_RUNTIME.md](labs/week3day4_product_RUNTIME.md), copied to `docs/RUNTIME.md`
@@ -124,6 +159,7 @@ This week UnderCover goes into production on AWS, and the free route uses Render
 - Lab 2: [labs/week3day4_lab2.ipynb](labs/week3day4_lab2.ipynb) on AWS, or [labs/week3day4_lab2free.ipynb](labs/week3day4_lab2free.ipynb) on Render
 
 **Day 5: Capstone**
+
 - To start from my build: `git checkout week3day5-start`
 - Product brief: [labs/week3day5_product_COPILOT.md](labs/week3day5_product_COPILOT.md), copied to `docs/COPILOT.md`
 - My build: `git checkout week3day5-end`
@@ -132,23 +168,23 @@ This week UnderCover goes into production on AWS, and the free route uses Render
 
 ## The branches
 
-| Command | What it gets you |
-|---|---|
-| `git checkout main` | The starting point: setup, labs, guides, data, and the product's documents and skeleton before the Week 1 Day 3 build |
-| `git checkout week1day3-end` | The pilot: a FastAPI backend, a dashboard for claims handlers and a first agent |
-| `git checkout week1day5-start` | My build so far, with the brief in `docs/HARNESS.md` |
-| `git checkout week1day5-end` | The agent's harness: its tools, middleware and instructions, and the claims manual as documents it can search |
-| `git checkout week2day3-start` | My build so far, with the brief in `docs/DURABLE.md` |
-| `git checkout week2day3-end` | Durable state: Supabase, the claim agent as a LangGraph graph that carries on after a restart, and the payout rules |
-| `git checkout week2day4-start` | My build so far, with the brief in `docs/SWARM.md` |
-| `git checkout week2day4-end` | The swarm: a dispatcher, started from the dashboard, that works the claims with up to 25 claim agents in parallel |
-| `git checkout week2day5-start` | My build so far, with the brief in `docs/IMPROVE.md` |
-| `git checkout week2day5-end` | Self-improvement: the agent's configuration in versions, an improver agent whose changes a handler approves, and sign-in for handlers |
-| `git checkout week3day2-start` | My build so far, with the brief in `docs/SECURE.md` |
-| `git checkout week3day2-end` | Security: an API key for the agent, a check for instructions hidden in claims, and the app ready to run on Lambda |
-| `git checkout week3day3-start` | My build so far, with the brief in `docs/CONTEXT.md` |
-| `git checkout week3day3-end` | The context layer as its own MCP server, a memory for the agent, and the agent's tools through the Gateway |
-| `git checkout week3day4-start` | My build so far, with the brief in `docs/RUNTIME.md` and the `runtime/` and `agentcore/` folders for deploying the agent |
-| `git checkout week3day4-end` | The agent as an AgentCore app, and Sign off or Send back for a claim waiting on a handler |
-| `git checkout week3day5-start` | My build so far, with the brief in `docs/COPILOT.md` |
-| `git checkout week3day5-end` | The finished product, with the UnderCover Copilot, a chat for handlers in the dashboard's sidebar |
+| Command                        | What it gets you                                                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `git checkout main`            | The starting point: setup, labs, guides, data, and the product's documents and skeleton before the Week 1 Day 3 build                 |
+| `git checkout week1day3-end`   | The pilot: a FastAPI backend, a dashboard for claims handlers and a first agent                                                       |
+| `git checkout week1day5-start` | My build so far, with the brief in `docs/HARNESS.md`                                                                                  |
+| `git checkout week1day5-end`   | The agent's harness: its tools, middleware and instructions, and the claims manual as documents it can search                         |
+| `git checkout week2day3-start` | My build so far, with the brief in `docs/DURABLE.md`                                                                                  |
+| `git checkout week2day3-end`   | Durable state: Supabase, the claim agent as a LangGraph graph that carries on after a restart, and the payout rules                   |
+| `git checkout week2day4-start` | My build so far, with the brief in `docs/SWARM.md`                                                                                    |
+| `git checkout week2day4-end`   | The swarm: a dispatcher, started from the dashboard, that works the claims with up to 25 claim agents in parallel                     |
+| `git checkout week2day5-start` | My build so far, with the brief in `docs/IMPROVE.md`                                                                                  |
+| `git checkout week2day5-end`   | Self-improvement: the agent's configuration in versions, an improver agent whose changes a handler approves, and sign-in for handlers |
+| `git checkout week3day2-start` | My build so far, with the brief in `docs/SECURE.md`                                                                                   |
+| `git checkout week3day2-end`   | Security: an API key for the agent, a check for instructions hidden in claims, and the app ready to run on Lambda                     |
+| `git checkout week3day3-start` | My build so far, with the brief in `docs/CONTEXT.md`                                                                                  |
+| `git checkout week3day3-end`   | The context layer as its own MCP server, a memory for the agent, and the agent's tools through the Gateway                            |
+| `git checkout week3day4-start` | My build so far, with the brief in `docs/RUNTIME.md` and the `runtime/` and `agentcore/` folders for deploying the agent              |
+| `git checkout week3day4-end`   | The agent as an AgentCore app, and Sign off or Send back for a claim waiting on a handler                                             |
+| `git checkout week3day5-start` | My build so far, with the brief in `docs/COPILOT.md`                                                                                  |
+| `git checkout week3day5-end`   | The finished product, with the UnderCover Copilot, a chat for handlers in the dashboard's sidebar                                     |
