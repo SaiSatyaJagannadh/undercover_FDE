@@ -5,6 +5,7 @@ vi.mock("./auth", () => ({
   signIn: vi.fn(() => Promise.resolve(null)),
   signOut: vi.fn(() => Promise.resolve()),
   accessToken: () => Promise.resolve("test-token"),
+  freshToken: () => Promise.resolve("fresh-token"),
   onSignIn: vi.fn((callback: (signedIn: boolean) => void) => {
     callback(true);
     return () => undefined;

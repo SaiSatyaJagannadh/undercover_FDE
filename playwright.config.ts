@@ -10,6 +10,8 @@ export const E2E_AUTH = "http://127.0.0.1:8004";
 export const E2E_PASSWORD = "e2e-password";
 // The agent's API key on the test backend; the tests send it where they play the agent.
 export const E2E_API_KEY = "e2e-api-key-0123456789abcdefghijklmn";
+// A stand-in for the Copilot, which plays a scripted turn through the app.
+export const E2E_COPILOT = "http://127.0.0.1:8007";
 // A stand-in for the judge, so an evaluation is graded without calling Jev.
 export const E2E_JUDGE = "http://127.0.0.1:8005";
 
@@ -29,6 +31,8 @@ export default defineConfig({
         UNDERCOVER_RESET: "1",
         UNDERCOVER_AGENT: E2E_AGENT,
         UNDERCOVER_AGENT_RUNTIME: "",
+        UNDERCOVER_COPILOT: E2E_COPILOT,
+        UNDERCOVER_COPILOT_RUNTIME: "",
         VITE_SUPABASE_URL: E2E_AUTH,
         OPENROUTER_DECISIONS_URL: E2E_JUDGE,
         OPENROUTER_API_KEY: "e2e",
@@ -42,6 +46,10 @@ export default defineConfig({
     {
       command: "node e2e/agent-standin.ts",
       url: `${E2E_AGENT}/calls`,
+    },
+    {
+      command: "node e2e/copilot-standin.ts",
+      url: `${E2E_COPILOT}/ping`,
     },
     {
       command: "node e2e/auth-standin.ts",

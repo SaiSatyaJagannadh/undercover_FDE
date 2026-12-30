@@ -43,8 +43,8 @@ SIDENOTE (from the brief): For consistency with the course, please build the Cop
 - Messages right, answers left in markdown (a small renderer of our own: paragraphs, lists, tables, bold, code, claim ids linked). Cards with an icon for each kind, name and main input, a spinner and seconds while working, the time when done, the reason when refused or failed; actions stand out; a click opens what was asked and what came back, trimmed, with a context answer's files and owners. A working indicator; the turn's model calls, cost and time in small print. The confirmation card with Sign off and pay, and Cancel.
 - `auth.ts` renews the sign-in when less than 20 minutes are left, before each message and answer.
 - `e2e/copilot-standin.ts` plays a scripted turn through the app with the handler's sign-in: a lookup, an action, a refusal, a confirmation and a formatted answer.
-- [ ] vitest covers the sidebar and the markdown; `npx playwright test e2e/copilot.spec.ts` passes; every other end-to-end test passes with the sidebar open
-- [ ] `npm run check:ts` is green
+- [x] vitest covers the sidebar and the markdown; `npx playwright test e2e/copilot.spec.ts` passes; every other end-to-end test passes with the sidebar open
+- [x] `npm run check:ts` is green
 
 ## Phase 5: the documents
 

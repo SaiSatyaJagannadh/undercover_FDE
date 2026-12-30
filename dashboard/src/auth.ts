@@ -34,3 +34,18 @@ export function onSignIn(callback: (signedIn: boolean) => void): () => void {
     data.subscription.unsubscribe();
   };
 }
+
+// Supabase's sign-ins last an hour; the Copilot may work for 15 minutes or more.
+const RENEW_WITHIN_SECONDS = 20 * 60;
+
+/** The handler's access token for the Copilot, renewed first when it has less
+ * than 20 minutes left. */
+export async function freshToken(): Promise<string> {
+  const { data } = await supabase.auth.getSession();
+  const session = data.session;
+  if (!session) return "";
+  const left = (session.expires_at ?? 0) - Date.now() / 1000;
+  if (left >= RENEW_WITHIN_SECONDS) return session.access_token;
+  const renewed = await supabase.auth.refreshSession();
+  return renewed.data.session?.access_token ?? session.access_token;
+}

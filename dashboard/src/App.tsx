@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ClaimView } from "./ClaimView";
+import { Copilot } from "./Copilot";
 import { EvaluationView } from "./EvaluationView";
 import { Configuration } from "./Configuration";
 import { Queue } from "./Queue";
@@ -96,7 +97,14 @@ export function App() {
           </>
         )}
       </header>
-      {signedIn ? <main>{page(hash, claimId)}</main> : <SignIn />}
+      {signedIn ? (
+        <div className="workspace">
+          <main>{page(hash, claimId)}</main>
+          <Copilot />
+        </div>
+      ) : (
+        <SignIn />
+      )}
     </HandlerContext>
   );
 }
