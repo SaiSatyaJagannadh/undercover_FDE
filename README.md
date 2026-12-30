@@ -23,6 +23,8 @@ UnderCover Travel Insurance is a fictional insurer whose claims handlers worked 
 
 ## Architecture
 
+![UnderCover: the full platform and how it runs on AWS](personal/undercover_architecture.png)
+
 ```mermaid
 flowchart LR
   H[Handler] --> APP[App on AWS Lambda<br/>FastAPI + React]
@@ -62,6 +64,8 @@ npm run check   # every test and check
 ```
 
 Deploying to AWS follows [`labs/week3day5_lab1.ipynb`](labs/week3day5_lab1.ipynb).
+
+Everything I learned building this, including the mistakes and how I fixed them, is packaged as a reusable agent skill: [`personal/skills/ft-undercover-learner`](personal/skills/ft-undercover-learner/SKILL.md). It also includes a blueprint for building the same kind of platform for SRE and app support.
 
 ---
 

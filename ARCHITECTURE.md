@@ -7,6 +7,8 @@ UnderCover Travel Insurance is a fictional insurer. This repo is its claims plat
 - **the UnderCover Agent**, which decides claims, many at once;
 - **the UnderCover Copilot**, a chat for handlers that works the platform on their behalf.
 
+![UnderCover: the full platform and how it runs on AWS](personal/undercover_architecture.png)
+
 ![The Copilot's dependency graph](personal/week3day5_copilot.png)
 
 ## 1. The system at a glance
