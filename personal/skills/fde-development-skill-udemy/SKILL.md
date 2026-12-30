@@ -1,9 +1,9 @@
 ---
-name: ft-undercover-learner
+name: fde-development-skill-udemy
 description: Use this skill to build an agentic AI platform for a new business domain the way UnderCover was built, as a forward deployed engineer: from the customer's spec to production on AWS (Lambda, Bedrock AgentCore, Supabase). It covers agents that decide within limits, people who sign off risky actions, a context layer, durable state, memory, evaluations, a Copilot chat, and the deployment. Use it when the user wants to build, plan, design or deploy something "like UnderCover", an FDE project, or an agent platform for a domain such as SRE, incident response, app support, ticket triage, finance ops or claims. Also use it when they ask what was learned building UnderCover, or which mistakes to avoid.
 ---
 
-# FT UnderCover Learner
+# FDE Development Skill (Udemy)
 
 UnderCover is a claims platform for a fictional travel insurer, built over three weeks and deployed to production on AWS. It has a FastAPI backend, a React dashboard, a swarm of LangGraph claim agents, and a Copilot chat for handlers. This skill packages how it was designed, built, deployed and fixed, so the same approach can be used in another domain.
 
