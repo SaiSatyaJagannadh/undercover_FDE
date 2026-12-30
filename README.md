@@ -1,37 +1,75 @@
-# AI FDE: The Forward Deployed Engineer & Agentic AI Architect
+# UnderCover: an AI claims platform on AWS
 
-## UnderCover Agent: the Travel Insurance Platform
+**AI agents that decide travel insurance claims, and a Copilot that works alongside the people who sign them off.** Built end to end and deployed to production on AWS with Amazon Bedrock AgentCore.
 
-![An alien in disguise joins a line of travelers](assets/undercover.jpg)
+### 🔗 Live app: [UnderCover on AWS](https://7mod5xryrkxjvwcn7ex75gch7u0gluxk.lambda-url.us-east-1.on.aws/)
 
-Welcome to the most substantive commercial project I've ever made on any course! We will work on this project throughout the 3-week journey, culminating in a capstone that is truly enterprise grade.
+_Sign-in is for UnderCover's handlers. The screenshot below shows what's inside._
 
-This is the repo that accompanies the course. UnderCover is a fictional travel insurer. Over the three weeks we build its claims platform and an AI agent that handles claims, and in Week 3 we deploy it all to AWS.
+![The UnderCover dashboard with the Copilot sidebar](personal/week3day5_live.png)
 
-_If you're looking at this in VS Code or Cursor, right-click `README.md` in the Explorer on the left and choose **Open Preview** to see it formatted._
+---
 
-## What I built
+## What it does
 
-The full UnderCover claims platform, live on AWS. A FastAPI backend and a React dashboard run on Lambda. A swarm of LangGraph claim agents and the UnderCover Copilot run on Amazon Bedrock AgentCore Runtime, behind an AgentCore Gateway with a Cedar policy. The data and sign-in are in Supabase, and each agent has its own AgentCore Memory.
+UnderCover Travel Insurance is a fictional insurer whose claims handlers worked through a queue by hand. This platform automates the queue while keeping people in charge of the money:
 
-- **[ARCHITECTURE.md](ARCHITECTURE.md)**: the design, every part, the tech stack and how requests flow
-- **The Copilot:** a chat in the dashboard that works the queue, explains claims, sends decisions back and signs payouts off, always as the signed-in handler and only after they confirm
+- 🤖 **A swarm of claim agents.** Up to 25 LangGraph agents work the queue at once. Each reads the claim, the policy and the company's rules, then approves or declines with a written reason.
+- 🛑 **People sign off big payouts.** Any approval over $1,000 pauses and waits for a handler. The limit is enforced in code and again by a Cedar policy at the AgentCore Gateway, never only in a prompt.
+- 💬 **The UnderCover Copilot.** A chat in the dashboard. A handler can say _"Work the queue with 10 agents and tell me what needs me"_ or _"Sign off on another one"_. It shows every step it takes, and asks before it pays anything.
+- 🧠 **Memory per person.** The Copilot remembers each handler's preferences, and the claim agent remembers each customer's history, in separate AgentCore Memories.
+- 📊 **Evaluations and self-improvement.** Every change to the agent is scored against handlers' real decisions. An improver agent proposes better instructions, and a senior handler approves each new version.
+- 🔒 **Secure by design.** Agents reach data only through APIs, prompts are screened for hidden instructions, and secrets live in AgentCore Identity. The Copilot acts with the handler's own sign-in, so it can never do more than that handler may.
 
-![The UnderCover dashboard with the Copilot](personal/week3day5_live.png)
+## Architecture
 
-| Part      | Tech                                                                 |
-| --------- | -------------------------------------------------------------------- |
-| Backend   | FastAPI, SQLAlchemy, Supabase Postgres + Auth, on AWS Lambda         |
-| Dashboard | React 19, Vite, TypeScript                                           |
-| Agents    | LangChain, LangGraph (checkpoints, `interrupt`), MCP, OpenRouter     |
-| AWS       | AgentCore Runtime, Gateway, Policy, Memory and Identity; Lambda; CDK |
-| Quality   | pytest, ruff, pyright, vitest, ESLint, Playwright, pre-commit hooks  |
-
-```bash
-uv sync && npm install && npm run dev   # everything locally; npm run check runs every test
+```mermaid
+flowchart LR
+  H[Handler] --> APP[App on AWS Lambda<br/>FastAPI + React]
+  APP --> DB[(Supabase<br/>Postgres + Auth)]
+  APP --> AG[Claim agents<br/>AgentCore Runtime]
+  APP --> CP[Copilot<br/>AgentCore Runtime]
+  AG --> GW[AgentCore Gateway<br/>+ Cedar policy]
+  CP --> GW
+  GW --> CTX[Context layer<br/>MCP on Lambda]
+  AG --> MEM[AgentCore Memory]
+  CP --> MEM
+  AG --> LLM[LLMs via OpenRouter]
+  CP --> LLM
 ```
 
-## Key links
+The full design, every component and how each request flows: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+
+![The Copilot's LangGraph dependency graph](personal/week3day5_copilot.png)
+
+## Tech stack
+
+| Layer    | Tools                                                                                   |
+| -------- | --------------------------------------------------------------------------------------- |
+| Agents   | LangChain, LangGraph (durable checkpoints, human-in-the-loop `interrupt`), MCP          |
+| AWS      | Bedrock AgentCore (Runtime, Gateway, Policy, Memory, Identity), Lambda, IAM, CDK        |
+| Backend  | Python, FastAPI, SQLAlchemy, Supabase Postgres + Auth                                   |
+| Frontend | React 19, TypeScript, Vite                                                              |
+| Models   | OpenRouter (GPT-6 Luna, free models), OpenAI as backup                                  |
+| Quality  | 300+ tests: pytest, vitest and Playwright end-to-end; ruff, pyright, ESLint, pre-commit |
+
+## Run it locally
+
+```bash
+uv sync && npm install
+npm run dev     # backend, both agents, context layer and dashboard on localhost:5173
+npm run check   # every test and check
+```
+
+Deploying to AWS follows [`labs/week3day5_lab1.ipynb`](labs/week3day5_lab1.ipynb).
+
+---
+
+## About the course
+
+I built this on Ed Donner's course **"AI FDE: The Forward Deployed Engineer & Agentic AI Architect"**, working as UnderCover's forward deployed engineer from a customer's spec through to production. The course materials and Ed's notes follow.
+
+### Key links
 
 - My curriculum of courses on Udemy: [edwarddonner.com/curriculum](https://edwarddonner.com/curriculum)
 - The course [resources](https://edwarddonner.com/2026/10/14/ai-fde-the-forward-deployed-engineer-agentic-ai-architect/)
