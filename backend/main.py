@@ -19,7 +19,17 @@ from mangum import Mangum
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, inspect, text
 
-from backend import agent_service, auth, db, diff, improve, judge, payout, score
+from backend import (
+    agent_service,
+    auth,
+    copilot_service,
+    db,
+    diff,
+    improve,
+    judge,
+    payout,
+    score,
+)
 
 MAX_ATTEMPTS = 2
 # The dashboard's build, from npm run build, served beside the API when it exists.
@@ -2240,6 +2250,457 @@ def reject_proposal(
     if not rejection.message.strip():
         raise HTTPException(422, "Say why, so the improver can do better")
     return decide(round_id, handler, "reject", rejection.message)
+
+
+# The reads the Copilot needs that the dashboard didn't have, for a signed-in handler.
+
+
+@app.get("/api/customers", operation_id="find_customers", dependencies=SIGNED_IN)
+def find_customers(name: str, conn: Conn) -> list[dict[str, str]]:
+    """Find customers whose name contains the words given, any case."""
+    words = name.lower().split()
+    found = [
+        json.loads(row["record"]) for row in rows(conn, "SELECT record FROM customers")
+    ]
+    return [
+        {"customer_id": c["customer_id"], "name": c["name"]}
+        for c in found
+        if all(word in c["name"].lower() for word in words)
+    ]
+
+
+@app.get(
+    "/api/customers/{customer_id}", operation_id="get_customer", dependencies=SIGNED_IN
+)
+def get_customer(customer_id: str, conn: Conn) -> dict[str, Any]:
+    """Get a customer with their policies, earlier claims and claims in our queue."""
+    customer = record(conn, "customers", "customer_id", customer_id)
+    policies = [
+        policy
+        for policy in (
+            json.loads(row["record"])
+            for row in rows(conn, "SELECT record FROM policies")
+        )
+        if policy["customer_id"] == customer_id
+    ]
+    queue = [
+        claim
+        for claim in list_claims(conn)
+        if record(conn, "claims", "claim_id", claim["claim_id"])["customer_id"]
+        == customer_id
+    ]
+    return {**customer, "policies": policies, "claims_in_queue": queue}
+
+
+@app.get(
+    "/api/dispatches/{run_id}", operation_id="get_dispatch", dependencies=SIGNED_IN
+)
+def get_dispatch(run_id: int, conn: Conn) -> dict[str, Any]:
+    """Get one dispatch with its claims, cost, time and, once it ends, its summary."""
+    run = get_run(run_id, conn)
+    if run["kind"] != "dispatch":
+        raise HTTPException(404, f"There is no dispatch {run_id}")
+    run["summary"] = None if run["status"] == "running" else summarize(run["claims"])
+    return run
+
+
+@app.get(
+    "/api/evaluations/{run_id}/measures",
+    operation_id="get_evaluation_measures",
+    dependencies=SIGNED_IN,
+)
+def get_evaluation_measures(run_id: int, conn: Conn) -> dict[str, Any]:
+    """Get an evaluation's status and measures, without its claims."""
+    found = get_evaluation(run_id, conn)
+    return {key: value for key, value in found.items() if key != "claims"}
+
+
+@app.get(
+    "/api/payouts/over-limit",
+    operation_id="get_over_limit_payouts",
+    dependencies=SIGNED_IN,
+)
+def get_over_limit_payouts(conn: Conn) -> dict[str, Any]:
+    """Count the queue's claims paid over the approval limit, and those signed off."""
+    limit = settings_of(conn)["approval_limit"]
+    paid = rows(
+        conn,
+        "SELECT d.claim_id, d.signed_off_by FROM decisions d"
+        " JOIN claims c ON c.claim_id = d.claim_id"
+        " WHERE c.evaluation_id IS NULL AND d.paid_amount > :limit"
+        " ORDER BY d.claim_id",
+        limit=limit,
+    )
+    return {
+        "approval_limit": limit,
+        "paid_over_limit": len(paid),
+        "signed_off": sum(row["signed_off_by"] is not None for row in paid),
+        "claims": [row["claim_id"] for row in paid],
+    }
+
+
+# The Copilot's conversations. The dashboard sends each message and each answer to a
+# confirmation with the handler's sign-in, which the app passes to the Copilot and
+# never saves; the Copilot reports its steps back with the same sign-in.
+
+# A turn still working this long after it started, or was answered, is stopped.
+TURN_MINUTES = 20
+
+
+class CopilotMessage(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+
+
+class ConfirmationAnswer(BaseModel):
+    sign_off: bool = Field(description="Sign off and pay, or cancel")
+
+
+COPILOT_KINDS = Literal["message", "answer", "tool", "memory", "confirmation", "error"]
+STEP_STATES = Literal["working", "done", "refused", "failed", "waiting"]
+
+
+class CopilotStep(BaseModel):
+    kind: COPILOT_KINDS
+    text: str = Field(description="What the card or message says")
+    detail: dict[str, Any] = Field(description="The step's detail, or {}")
+    state: STEP_STATES
+
+
+class CopilotStepUpdate(BaseModel):
+    text: str
+    detail: dict[str, Any]
+    state: STEP_STATES
+    seconds: float = Field(ge=0)
+
+
+class PauseFor(BaseModel):
+    claim_id: str = Field(description="The claim the handler is asked to sign off")
+
+
+class TurnEnd(BaseModel):
+    answer: str
+    model_calls: int = Field(ge=0)
+    cost: float = Field(ge=0, description="US dollars, as OpenRouter reports it")
+    seconds: float = Field(ge=0)
+
+
+class TurnFailure(BaseModel):
+    why: str = Field(max_length=500)
+
+
+def own_conversation(
+    conn: Connection, conversation_id: str, handler: dict[str, Any]
+) -> dict[str, Any]:
+    """A conversation of the signed-in handler's, or a 404 or 403."""
+    found = one(
+        conn,
+        "SELECT * FROM conversations WHERE conversation_id = :id",
+        id=conversation_id,
+    )
+    if found is None:
+        raise HTTPException(404, f"There is no conversation {conversation_id}")
+    if found["handler_id"] != handler["handler_id"]:
+        raise HTTPException(403, "This conversation is another handler's")
+    return found
+
+
+def turn_status(conversation: dict[str, Any]) -> str:
+    """Where the turn stands: a turn working for too long has stopped."""
+    working = conversation["status"] == "working"
+    if working and conversation["turn_started_at"] < ago(TURN_MINUTES):
+        return "stopped"
+    return conversation["status"]
+
+
+def add_copilot_step(conn: Connection, conversation_id: str, step: CopilotStep) -> int:
+    return conn.execute(
+        text(
+            "INSERT INTO copilot_steps (conversation_id, at, kind, text, detail, state)"
+            " VALUES (:id, :at, :kind, :text, :detail, :state) RETURNING step_id"
+        ),
+        {
+            "id": conversation_id,
+            "at": now(),
+            "kind": step.kind,
+            "text": step.text,
+            "detail": json.dumps(step.detail),
+            "state": step.state,
+        },
+    ).scalar_one()
+
+
+def set_turn(conn: Connection, conversation_id: str, status: str) -> None:
+    run_sql(
+        conn,
+        "UPDATE conversations SET status = :status, turn_started_at = :at"
+        " WHERE conversation_id = :id",
+        status=status,
+        at=now(),
+        id=conversation_id,
+    )
+
+
+def hand_to_copilot(conversation_id: str, payload: dict[str, Any]) -> None:
+    """Pass a turn or an answer to the Copilot; when it isn't taken, the turn fails
+    with the reason."""
+    try:
+        copilot_service.send(payload)
+    except agent_service.NotTaken as error:
+        with db.connect() as conn:
+            fail_turn_with(conn, conversation_id, error.reason)
+        raise HTTPException(503, error.reason) from error
+    except agent_service.MaybeTaken as error:
+        raise HTTPException(504, agent_service.UNSURE) from error
+
+
+def fail_turn_with(conn: Connection, conversation_id: str, why: str) -> None:
+    add_copilot_step(
+        conn,
+        conversation_id,
+        CopilotStep(kind="error", text=why, detail={}, state="failed"),
+    )
+    run_sql(
+        conn,
+        "UPDATE conversations SET status = 'failed' WHERE conversation_id = :id",
+        id=conversation_id,
+    )
+
+
+def take_turn(credentials: Bearer, conversation_id: str, message: str) -> None:
+    """Record the handler's message, start the turn, and pass it to the Copilot."""
+    with db.connect() as conn:
+        handler = handler_for(credentials.credentials, conn)
+        found = own_conversation(conn, conversation_id, handler)
+        status = turn_status(found)
+        if status == "working":
+            raise HTTPException(
+                409, "The Copilot is still working on your last message"
+            )
+        if status == "waiting":
+            raise HTTPException(409, "Please answer the confirmation first")
+        add_copilot_step(
+            conn,
+            conversation_id,
+            CopilotStep(kind="message", text=message, detail={}, state="done"),
+        )
+        set_turn(conn, conversation_id, "working")
+    payload = {
+        "operation": "turn",
+        "conversation_id": conversation_id,
+        "message": message,
+        "token": credentials.credentials,
+    }
+    hand_to_copilot(conversation_id, payload)
+
+
+@app.get("/api/conversations", operation_id="list_conversations")
+def list_conversations(handler: Handler, conn: Conn) -> list[dict[str, Any]]:
+    """List the signed-in handler's conversations, newest first."""
+    return rows(
+        conn,
+        "SELECT conversation_id, title, created_at FROM conversations"
+        " WHERE handler_id = :handler ORDER BY created_at DESC, conversation_id",
+        handler=handler["handler_id"],
+    )
+
+
+@app.post("/api/conversations", operation_id="start_conversation")
+def start_conversation(start: CopilotMessage, credentials: Bearer) -> dict[str, Any]:
+    """Start a conversation with the Copilot with the handler's first message."""
+    conversation_id = str(uuid.uuid4())
+    with db.connect() as conn:
+        handler = handler_for(credentials.credentials, conn)
+        run_sql(
+            conn,
+            "INSERT INTO conversations (conversation_id, handler_id, title, status,"
+            " created_at, turn_started_at) VALUES (:id, :handler, :title, 'idle',"
+            " :at, :at)",
+            id=conversation_id,
+            handler=handler["handler_id"],
+            title=start.message[:80],
+            at=now(),
+        )
+    take_turn(credentials, conversation_id, start.message)
+    return {"conversation_id": conversation_id}
+
+
+@app.post("/api/conversations/{conversation_id}/messages", operation_id="send_message")
+def send_message(
+    conversation_id: str, sent: CopilotMessage, credentials: Bearer
+) -> dict[str, str]:
+    """Send the Copilot the handler's next message in a conversation."""
+    take_turn(credentials, conversation_id, sent.message)
+    return {"status": "working"}
+
+
+@app.get("/api/conversations/{conversation_id}", operation_id="get_conversation")
+def get_conversation(
+    conversation_id: str, handler: Handler, conn: Conn
+) -> dict[str, Any]:
+    """Get a conversation with its steps and where its turn stands."""
+    found = own_conversation(conn, conversation_id, handler)
+    steps = rows(
+        conn,
+        "SELECT step_id, at, kind, text, detail, state, seconds FROM copilot_steps"
+        " WHERE conversation_id = :id ORDER BY step_id",
+        id=conversation_id,
+    )
+    for step in steps:
+        step["detail"] = json.loads(step["detail"])
+    return {
+        "conversation_id": conversation_id,
+        "title": found["title"],
+        "status": turn_status(found),
+        "turn_started_at": found["turn_started_at"],
+        "steps": steps,
+    }
+
+
+@app.post(
+    "/api/conversations/{conversation_id}/confirmation",
+    operation_id="answer_confirmation",
+)
+def answer_confirmation(
+    conversation_id: str, answer: ConfirmationAnswer, credentials: Bearer
+) -> dict[str, str]:
+    """Answer the confirmation waiting: sign off and pay, or cancel."""
+    with db.connect() as conn:
+        handler = handler_for(credentials.credentials, conn)
+        found = own_conversation(conn, conversation_id, handler)
+        if found["status"] != "waiting":
+            raise HTTPException(409, "No confirmation is waiting")
+        waiting = one(
+            conn,
+            "SELECT step_id, detail FROM copilot_steps WHERE conversation_id = :id"
+            " AND kind = 'confirmation' AND state = 'waiting'",
+            id=conversation_id,
+        )
+        if waiting:
+            detail = {
+                **json.loads(waiting["detail"]),
+                "answer": "sign_off" if answer.sign_off else "cancel",
+            }
+            run_sql(
+                conn,
+                "UPDATE copilot_steps SET state = :state, detail = :detail"
+                " WHERE step_id = :step",
+                state="done" if answer.sign_off else "refused",
+                detail=json.dumps(detail),
+                step=waiting["step_id"],
+            )
+        set_turn(conn, conversation_id, "working")
+    payload = {
+        "operation": "answer",
+        "conversation_id": conversation_id,
+        "sign_off": answer.sign_off,
+        "token": credentials.credentials,
+    }
+    hand_to_copilot(conversation_id, payload)
+    return {"status": "working"}
+
+
+@app.post(
+    "/api/conversations/{conversation_id}/steps", operation_id="record_copilot_step"
+)
+def record_copilot_step(
+    conversation_id: str, step: CopilotStep, handler: Handler, conn: Conn
+) -> dict[str, int]:
+    """Record one of the Copilot's steps in a conversation, as it takes it."""
+    own_conversation(conn, conversation_id, handler)
+    step_id = add_copilot_step(conn, conversation_id, step)
+    return {"step_id": step_id}
+
+
+@app.put(
+    "/api/conversations/{conversation_id}/steps/{step_id}",
+    operation_id="update_copilot_step",
+)
+def update_copilot_step(
+    conversation_id: str,
+    step_id: int,
+    update: CopilotStepUpdate,
+    handler: Handler,
+    conn: Conn,
+) -> dict[str, int]:
+    """Update one of the Copilot's steps: done, refused or failed, and how long."""
+    own_conversation(conn, conversation_id, handler)
+    changed = run_sql(
+        conn,
+        "UPDATE copilot_steps SET text = :text, detail = :detail, state = :state,"
+        " seconds = :seconds WHERE step_id = :step AND conversation_id = :id",
+        text=update.text,
+        detail=json.dumps(update.detail),
+        state=update.state,
+        seconds=update.seconds,
+        step=step_id,
+        id=conversation_id,
+    )
+    if not changed:
+        raise HTTPException(404, f"There is no step {step_id}")
+    return {"step_id": step_id}
+
+
+@app.post("/api/conversations/{conversation_id}/pause", operation_id="pause_turn")
+def pause_turn(
+    conversation_id: str, pause: PauseFor, handler: Handler, conn: Conn
+) -> dict[str, Any]:
+    """Pause the turn for the handler to confirm a sign-off, with the card read from
+    our records: the claim, the customer, the amount and the agent's reason."""
+    own_conversation(conn, conversation_id, handler)
+    claim = get_claim(pause.claim_id, conn)
+    decision = claim["decision"]
+    if claim["status"] != "waiting_for_signoff" or decision is None:
+        raise HTTPException(409, f"{pause.claim_id} is not waiting for sign-off")
+    customer = record(conn, "customers", "customer_id", claim["customer_id"])
+    card = {
+        "claim_id": pause.claim_id,
+        "customer": customer["name"],
+        "customer_id": customer["customer_id"],
+        "amount": decision["payout"],
+        "reason": decision["reason"],
+    }
+    question = f"Sign off {pause.claim_id} and pay ${decision['payout']:,.2f}?"
+    add_copilot_step(
+        conn,
+        conversation_id,
+        CopilotStep(kind="confirmation", text=question, detail=card, state="waiting"),
+    )
+    run_sql(
+        conn,
+        "UPDATE conversations SET status = 'waiting' WHERE conversation_id = :id",
+        id=conversation_id,
+    )
+    return card
+
+
+@app.post("/api/conversations/{conversation_id}/finish", operation_id="finish_turn")
+def finish_turn(
+    conversation_id: str, end: TurnEnd, handler: Handler, conn: Conn
+) -> dict[str, str]:
+    """End the turn with the Copilot's answer, its model calls, their cost and time."""
+    own_conversation(conn, conversation_id, handler)
+    detail = {"model_calls": end.model_calls, "cost": end.cost, "seconds": end.seconds}
+    add_copilot_step(
+        conn,
+        conversation_id,
+        CopilotStep(kind="answer", text=end.answer, detail=detail, state="done"),
+    )
+    run_sql(
+        conn,
+        "UPDATE conversations SET status = 'idle' WHERE conversation_id = :id",
+        id=conversation_id,
+    )
+    return {"status": "idle"}
+
+
+@app.post("/api/conversations/{conversation_id}/fail", operation_id="fail_turn")
+def fail_turn(
+    conversation_id: str, failure: TurnFailure, handler: Handler, conn: Conn
+) -> dict[str, str]:
+    """End the turn as failed, with a short message saying what went wrong."""
+    own_conversation(conn, conversation_id, handler)
+    fail_turn_with(conn, conversation_id, failure.why)
+    return {"status": "failed"}
 
 
 # Last, so every API route matches first.

@@ -306,6 +306,34 @@ Table(
     Column("name", Text, primary_key=True),
     Column("record", Text),
 )
+# The Copilot's conversations, each its handler's own, with where its turn stands:
+# idle, working, waiting (for a confirmation) or failed.
+Table(
+    "conversations",
+    metadata,
+    Column("conversation_id", Text, primary_key=True),
+    Column("handler_id", Text),
+    Column("title", Text),
+    Column("status", Text),
+    Column("created_at", Text),
+    # When the turn started or its confirmation was answered.
+    Column("turn_started_at", Text),
+)
+# What the sidebar shows: the handler's messages, the Copilot's cards and answers.
+Table(
+    "copilot_steps",
+    metadata,
+    Column("step_id", Integer, primary_key=True, autoincrement=True),
+    Column("conversation_id", Text),
+    Column("at", Text),
+    # message, answer, tool, memory, confirmation or error, and its detail as JSON.
+    Column("kind", Text),
+    Column("text", Text),
+    Column("detail", Text),
+    # working, done, refused, failed or waiting.
+    Column("state", Text),
+    Column("seconds", Double),
+)
 # One row, which the app updates first in the transaction that checks nothing is
 # going before it starts work, so two starts at the same moment wait their turn.
 Table("work_slot", metadata, Column("slot_id", Integer, primary_key=True))

@@ -21,6 +21,8 @@ def database(tmp_path, monkeypatch):
     # Never AgentCore Runtime: the app calls the agent at UNDERCOVER_AGENT.
     for name in [
         "UNDERCOVER_AGENT_RUNTIME",
+        "UNDERCOVER_COPILOT_RUNTIME",
+        "UNDERCOVER_COPILOT_MEMORY_ID",
         "AGENTCORE_CREDENTIAL_OPENROUTER_API_KEY_NAME",
         "AGENTCORE_CREDENTIAL_UNDERCOVER_API_KEY_NAME",
         "AGENTCORE_CREDENTIAL_DATABASE_URL_NAME",
@@ -29,6 +31,7 @@ def database(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     # Nothing listens on port 1, so a sign-off's call to the agent always fails.
     monkeypatch.setenv("UNDERCOVER_AGENT", "http://127.0.0.1:1")
+    monkeypatch.setenv("UNDERCOVER_COPILOT", "http://127.0.0.1:1")
     monkeypatch.setenv("UNDERCOVER_API_KEY", API_KEY)
     monkeypatch.setattr(auth, "public_key", lambda _: KEY.public_key())
     monkeypatch.setattr(judge, "ask", lambda _: B_GRADE)
