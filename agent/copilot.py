@@ -264,7 +264,9 @@ def sign_off(state: CopilotState, runtime: Runtime[Turn]) -> dict[str, Any]:
     else:
         payout = json.loads(paid)["decision"]["paid_amount"]
         told = (
-            f"The handler confirmed: {claim_id} is signed off and paid ${payout:,.2f}."
+            f"Our app has signed off {claim_id} as the handler and paid"
+            f" ${payout:,.2f}. It's done: tell them so, and don't call"
+            " sign_off_claim for it again."
         )
     detail |= {"output": told, "seconds": time.monotonic() - clock}
     end_card(

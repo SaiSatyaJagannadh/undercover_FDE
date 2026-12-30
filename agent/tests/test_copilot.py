@@ -180,7 +180,9 @@ def test_a_sign_off_pauses_and_a_fresh_copilot_carries_on(client):
     names = [c["detail"]["tool"] for c in cards(client, conversation)]
     # Nothing done before the pause was done again.
     assert names == ["get_claim", "sign_off_claim", "sign_off_claim"]
-    assert "signed off and paid $1,150.00" in Recorder.seen[0][-1].text
+    told = Recorder.seen[0][-1].text
+    assert "paid $1,150.00" in told
+    assert "don't call sign_off_claim for it again" in told
 
 
 def test_a_cancel_pays_nothing(client):
