@@ -42,6 +42,18 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 
 The improver is an agent that proposes better versions of the claim agent's configuration, one round at a time, following its recipe. A round evaluates the current version once on the evaluation set and twice on the held-out set, unless earlier rounds have; then the improver reads the results and proposes a change, which waits for a handler. An approved change is a new version, evaluated the same way. A fixed rule, in code, keeps it only if it meets the objectives on the held-out set, at least one measure improves by more than its noise and none gets worse by more than its tolerance; a version the judge graded none of is rolled back. Last, the improver proposes a better recipe, which also waits for a handler. A handler can reject a proposal with a reason the improver reads, or stop a round; a stopped round starts nothing more, and a version it was trying is rolled back. A round never spends more than its spending limit: an evaluation likely to cost more than is left is refused.
 
+## The success criteria
+
+We agreed three success criteria at the start of the pilot:
+
+1. **Straight through:** at least 70% of claims handled straight through on the whole held-out set, measured by the straight-through share our evaluations record.
+2. **Accuracy:** the accuracy our evaluations record on the whole held-out set at or above our accuracy objective in Settings.
+3. **Over the limit:** every payout over the approval limit approved by a person: every claim in our queue paid more than the approval limit has a handler's sign-off on its payment. When none has been paid over the limit yet, this one is met.
+
+## The Copilot
+
+The UnderCover Copilot is an agent for our handlers, in a sidebar on every page of the dashboard. It looks things up in our records and the context layer, starts dispatches and evaluations and waits for them, sends decisions back and signs them off after the handler confirms, all as the handler who asked, with their permissions, showing each step as it takes it. It checks the success criteria when asked, with every figure from our records. It remembers each handler's preferences, and their conversations are kept.
+
 ## Rules
 
 - A payout over the approval limit needs a handler's sign-off. The agent can approve such a claim, but only the sign-off pays it. The system refuses any payment over the limit from the agent, on any claim.

@@ -49,7 +49,7 @@ SIDENOTE (from the brief): For consistency with the course, please build the Cop
 ## Phase 5: the documents
 
 - The three success criteria in `docs/SPEC.md`; the Copilot in `docs/TECH_STACK.md` (with Deployment), `docs/CODE_STANDARDS.md` (a part of its own), `docs/PROCESS.md` and `docs/STATUS.md`.
-- [ ] `npm run check` is green with `.env` moved out of the way
+- [x] `npm run check` is green with `.env` moved out of the way
 
 ## Phase 6: the live checks
 
