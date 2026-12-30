@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Annotated, Any, TypedDict
 
 import boto3
+import httpx
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
@@ -100,8 +101,12 @@ def steps_path(turn: Turn) -> str:
 
 
 def report(turn: Turn, method: str, path: str, body: dict[str, Any]) -> str:
-    """Tell our app something, as the handler; a refusal is logged."""
-    answer = call(turn, method, path, body)
+    """Tell our app something, as the handler; a refusal or a timeout is logged,
+    and the turn goes on."""
+    try:
+        answer = call(turn, method, path, body)
+    except httpx.HTTPError as error:
+        answer = f"Refused: {type(error).__name__}"
     if answer.startswith("Refused"):
         log.warning("%s %s: %s", method, path, answer)
     return answer

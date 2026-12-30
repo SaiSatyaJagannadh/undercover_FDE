@@ -3,11 +3,12 @@
 import io
 import json
 
+import anyio.to_thread
 import pytest
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
-from backend import copilot_service, db
+from backend import copilot_service, db, main
 from backend.main import app
 from signins import AGENT, MARCUS, as_handler, record_decision, start_dispatch
 
@@ -292,3 +293,10 @@ def test_runtime_still_busy_is_not_taken(monkeypatch):
     with pytest.raises(copilot_service.NotTaken):
         copilot_service.send({"operation": "turn", "conversation_id": "c" * 36})
     assert len(runtime.sessions) == copilot_service.CONFLICT_TRIES
+
+
+def test_the_app_has_threads_for_many_requests_waiting_for_a_connection():
+    with TestClient(main.app) as client:
+        assert client.portal is not None
+        limiter = client.portal.call(anyio.to_thread.current_default_thread_limiter)
+        assert limiter.total_tokens == main.THREADS

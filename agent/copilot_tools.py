@@ -15,6 +15,7 @@ from functools import cache
 from typing import Any, Literal
 from urllib.parse import quote
 
+import httpx
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool, tool
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -30,6 +31,8 @@ CONTEXT_TARGET = "undercover-context___"
 # The straight-through share we agreed at the start of the pilot.
 STRAIGHT_THROUGH = 0.7
 sleep = time.sleep
+# While many claim agents work, the app's requests queue for its connections.
+TIMEOUT_SECONDS = 120
 
 
 @dataclass
@@ -45,7 +48,9 @@ def call(turn: Turn, method: str, path: str, body: dict[str, Any] | None = None)
     """Call our app as the handler; a refusal comes back as text for the model."""
     headers = {"Authorization": f"Bearer {turn.token}"}
     with api.backend() as client:
-        response = client.request(method, path, json=body, headers=headers)
+        response = client.request(
+            method, path, json=body, headers=headers, timeout=TIMEOUT_SECONDS
+        )
     if response.is_success:
         return response.text
     try:
@@ -173,7 +178,10 @@ def wait_for(turn: Turn, path: str) -> dict[str, Any] | None:
     """Check our app every few seconds until the run ends; None after 15 minutes."""
     deadline = time.monotonic() + WAIT_MINUTES * 60
     while True:
-        run = read(turn, path)
+        try:
+            run = read(turn, path)
+        except httpx.TimeoutException:
+            run = {"status": "running"}
         if run["status"] != "running":
             return run
         if time.monotonic() >= deadline:

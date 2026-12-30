@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
@@ -463,3 +464,40 @@ def test_a_wait_gives_up_after_15_minutes(client, monkeypatch):
     copilot.run_turn(conversation, TOKEN, message="How's it going?", llm=llm)
     (card,) = cards(client, conversation)
     assert "still going after 0 minutes" in card["detail"]["output"]
+
+
+def test_a_slow_check_while_waiting_is_checked_again(client, monkeypatch):
+    finish_runs(monkeypatch)
+    real_read = copilot_tools.read
+    slow = {"left": 1}
+
+    def read(turn, path):
+        if path.endswith("/measures") and slow["left"]:
+            slow["left"] -= 1
+            raise httpx.ReadTimeout("busy")
+        return real_read(turn, path)
+
+    monkeypatch.setattr(copilot_tools, "read", read)
+    conversation = converse(client)
+    llm = model(tool_call("check_success_criteria", {}), AIMessage("Checked."))
+    copilot.run_turn(conversation, TOKEN, message="Are we meeting them?", llm=llm)
+    result = json.loads(cards(client, conversation)[0]["detail"]["output"])
+    assert result["evaluation"] == 1
+    assert slow["left"] == 0
+
+
+def test_a_card_the_app_is_too_busy_to_record_doesn_t_end_the_turn(client, monkeypatch):
+    real_call = copilot_tools.call
+
+    def call(turn, method, path, body=None):
+        if path.endswith("/steps"):
+            raise httpx.ReadTimeout("busy")
+        return real_call(turn, method, path, body)
+
+    monkeypatch.setattr(copilot, "call", call)
+    conversation = converse(client)
+    llm = model(tool_call("list_claims", {}), AIMessage("Here they are."))
+    copilot.run_turn(conversation, TOKEN, message="List them", llm=llm)
+    found = shown(client, conversation)
+    assert found["status"] == "idle"
+    assert found["steps"][-1]["text"] == "Here they are."

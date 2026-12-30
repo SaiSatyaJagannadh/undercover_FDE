@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import anyio.to_thread
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse
@@ -285,8 +286,16 @@ def undo_run(run_id: int) -> Callable[[str], None]:
     return undo
 
 
+# Requests waiting for one of the pool's connections each block a thread. With
+# anyio's 40, many claim agents at once could take every thread, and a request
+# holding a connection would never get one to finish: a deadlock until the
+# pool's timeout. Many more threads than requests that can wait avoids it.
+THREADS = 200
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    anyio.to_thread.current_default_thread_limiter().total_tokens = THREADS
     db.init()
     yield
 
