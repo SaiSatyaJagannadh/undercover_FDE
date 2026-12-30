@@ -33,9 +33,9 @@ SIDENOTE (from the brief): For consistency with the course, please build the Cop
 
 - `agent/copilot_entrypoint.py`: one entrypoint; `health` answers `{"healthy": true}`; nothing at import; on Runtime it fetches only `OPENROUTER_API_KEY` and `DATABASE_URL` (and `OPENAI_API_KEY` when given). `runtime/copilot.py` runs it. `npm run dev` adds `dev:copilot` on 127.0.0.1:8081 with reload.
 - `agentcore/agentcore.json` gets a second runtime `copilot` (entrypoint `copilot.py`, policy `runtime/copilot_policy.json`: the Gateway and `undercover_copilot_memory-*`); the CDK stack passes `UNDERCOVER_COPILOT_MEMORY_ID`. `langchain-mcp-adapters` joins the `runtime` group.
-- [ ] `agent/tests/test_copilot_entrypoint.py` passes: health, a turn and an answer accepted and worked, a bad payload a 400
-- [ ] `npm run check:runtime` imports `runtime.main` and `runtime.copilot` with only the `runtime` group
-- [ ] `uv run --env-file .env --isolated --only-group runtime python -m runtime.copilot` answers the health check on :8080
+- [x] `agent/tests/test_copilot_entrypoint.py` passes: health, a turn and an answer accepted and worked, a bad payload a 400
+- [x] `npm run check:runtime` imports `runtime.main` and `runtime.copilot` with only the `runtime` group
+- [x] `uv run --env-file .env --isolated --only-group runtime python -m runtime.copilot` answers the health check on :8080
 
 ## Phase 4: the sidebar
 
