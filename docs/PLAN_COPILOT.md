@@ -54,7 +54,7 @@ SIDENOTE (from the brief): For consistency with the course, please build the Cop
 ## Phase 6: the live checks
 
 - After one `npm run seed`, `npm run dev` on the default model, the direct route, memory off: the handover conversation as Dana Whitfield, the last answer's figures checked against the Scoreboard and the claims' pages, then the conversation picked up after restarting `npm run dev`; Marcus Oyelaran's sign-off declined with the reason; the sidebar in light and dark mode through the Playwright MCP server; what the runs spent.
-- [ ] The five questions each answered in one turn
-- [ ] The conversation carries on after a restart
-- [ ] Marcus is declined
-- [ ] Light and dark mode checked
+- [x] The five questions each answered in one turn
+- [x] The conversation carries on after a restart
+- [x] Marcus is declined
+- [x] Light and dark mode checked
