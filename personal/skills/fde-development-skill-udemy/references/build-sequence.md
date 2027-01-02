@@ -22,17 +22,17 @@ Keep these documents: `SPEC.md`, `TECH_STACK.md`, `CODE_STANDARDS.md`, `PROCESS.
 
 ## The nine builds, in order
 
-| # | Build | What it adds | Why at this point |
-|---|---|---|---|
-| 1 | **Pilot** | The backend with SQLite and the state machine, the dashboard (queue and item page), and a first agent with `create_agent` working one item from the command line | A thin vertical slice, end to end |
-| 2 | **Harness** | Tools, middleware (a model-call cap, a backup model, refusals as text), and instructions served by the backend | Make the agent dependable before it scales |
-| 3 | **Durable** | Supabase Postgres, and the agent as a LangGraph graph with a PostgresSaver checkpoint per item | Work survives crashes and pauses |
-| 4 | **Swarm** | A dispatcher and N agents at once, runs, and evaluations against the answer key with the scoreboard | Throughput and measurement |
-| 5 | **Improve** | Configuration versions, an LLM judge, the improver agent with rounds, a held-out set, and sign-in | Get better safely, with people approving |
-| 6 | **Secure** | An API key for the agent, a screen for hidden instructions, and the app ready for Lambda (Mangum) | The trust boundaries before production |
-| 7 | **Context** | The context layer as an MCP server, AgentCore Memory, the Gateway with a Cedar policy, and complete decision records | Governed knowledge and a second guard on money |
-| 8 | **Runtime** | The agent as an AgentCore app on Runtime, `interrupt()` for sign-off, and send back with a note | Production hosting and human-in-the-loop |
-| 9 | **Copilot** | A chat agent for people as a second runtime, acting with their sign-in, with confirmation cards and memory per person | People drive the platform in plain language |
+| #   | Build       | What it adds                                                                                                                                                     | Why at this point                              |
+| --- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| 1   | **Pilot**   | The backend with SQLite and the state machine, the dashboard (queue and item page), and a first agent with `create_agent` working one item from the command line | A thin vertical slice, end to end              |
+| 2   | **Harness** | Tools, middleware (a model-call cap, a backup model, refusals as text), and instructions served by the backend                                                   | Make the agent dependable before it scales     |
+| 3   | **Durable** | Supabase Postgres, and the agent as a LangGraph graph with a PostgresSaver checkpoint per item                                                                   | Work survives crashes and pauses               |
+| 4   | **Swarm**   | A dispatcher and N agents at once, runs, and evaluations against the answer key with the scoreboard                                                              | Throughput and measurement                     |
+| 5   | **Improve** | Configuration versions, an LLM judge, the improver agent with rounds, a held-out set, and sign-in                                                                | Get better safely, with people approving       |
+| 6   | **Secure**  | An API key for the agent, a screen for hidden instructions, and the app ready for Lambda (Mangum)                                                                | The trust boundaries before production         |
+| 7   | **Context** | The context layer as an MCP server, AgentCore Memory, the Gateway with a Cedar policy, and complete decision records                                             | Governed knowledge and a second guard on money |
+| 8   | **Runtime** | The agent as an AgentCore app on Runtime, `interrupt()` for sign-off, and send back with a note                                                                  | Production hosting and human-in-the-loop       |
+| 9   | **Copilot** | A chat agent for people as a second runtime, acting with their sign-in, with confirmation cards and memory per person                                            | People drive the platform in plain language    |
 
 For a new domain, keep this order. Each step makes the next one safe.
 

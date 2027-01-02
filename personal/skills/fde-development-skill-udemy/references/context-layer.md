@@ -4,15 +4,15 @@
 
 The business's own governed knowledge, served to agents as **read-only MCP tools**. In UnderCover, data governance owned seven files in `context/`:
 
-| File | Kind | Tool |
-|---|---|---|
-| `policy_wording.md` | Numbered sections (`## 7. Emergency Medical`) | `search_documents`, `read_section` |
-| `claims_manual.md` | Numbered sections (§14 sets what a complete decision record needs) | `search_documents`, `read_section` |
-| `glossary.yaml` | Defined terms | `lookup_term` |
-| `data_dictionary.yaml` | Field meanings | `describe_fields` |
-| `plans.yaml` | Plan limits (economy, premium, first) | `get_plan` |
-| `claim_rules.yaml` | Machine-readable rules | `get_claim_rules` |
-| `reference_data.yaml` | Outside reference data | `search_reference_data` |
+| File                   | Kind                                                               | Tool                               |
+| ---------------------- | ------------------------------------------------------------------ | ---------------------------------- |
+| `policy_wording.md`    | Numbered sections (`## 7. Emergency Medical`)                      | `search_documents`, `read_section` |
+| `claims_manual.md`     | Numbered sections (§14 sets what a complete decision record needs) | `search_documents`, `read_section` |
+| `glossary.yaml`        | Defined terms                                                      | `lookup_term`                      |
+| `data_dictionary.yaml` | Field meanings                                                     | `describe_fields`                  |
+| `plans.yaml`           | Plan limits (economy, premium, first)                              | `get_plan`                         |
+| `claim_rules.yaml`     | Machine-readable rules                                             | `get_claim_rules`                  |
+| `reference_data.yaml`  | Outside reference data                                             | `search_reference_data`            |
 
 ## How it was built (`context/server.py`)
 
@@ -32,7 +32,7 @@ The business's own governed knowledge, served to agents as **read-only MCP tools
 
 - **Agents ground their decisions in the business's words, not the model's memory.**
 - **Ownership is visible.** When a rule changes, its owner updates one file, and every agent sees it at once.
-- **There are two layers of "no":** the Gateway's Cedar policy guards what the agent *does* (no payment over the limit). The app's §14 check guards what it *writes* (no incomplete decision record).
+- **There are two layers of "no":** the Gateway's Cedar policy guards what the agent _does_ (no payment over the limit). The app's §14 check guards what it _writes_ (no incomplete decision record).
 
 ## To build one for a new domain
 

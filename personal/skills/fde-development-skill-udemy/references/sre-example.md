@@ -2,22 +2,22 @@
 
 ## The mapping
 
-| UnderCover | SRE / app support |
-|---|---|
-| Claims queue | Alerts, tickets and incidents |
-| Claim agent decides approve, decline or refer | The triage agent groups duplicates, finds the likely cause, links the runbook, and proposes an action |
-| $1,000 sign-off limit | **An action-risk limit**: read-only diagnosis and restarting a pod in staging are allowed; a production rollback, a failover or a scale-down waits for on-call sign-off |
-| Cedar forbid on `pay_claim` > $1,000 | A Cedar forbid on `run_action` where `environment == "prod"` and `risk >= high` |
-| The handlers' answer key | Resolved past incidents: the real root cause and the fix |
-| Cost of mistakes | A wrong rollback (downtime minutes × cost), a missed escalation (SLA breach), a needless page ($ of engineer time) |
-| Success criteria | % of alerts triaged without a person, root-cause accuracy, every prod change approved by a person |
-| Context layer | Runbooks, the service catalogue and owners, architecture docs, SLOs, escalation policy, past postmortems |
-| Memory per customer | Memory per service: past incidents and known flaky dependencies |
-| Copilot | **An on-call Copilot**: "What changed in payments in the last hour?", "Summarise the incident for handover", "Roll back checkout to the previous release" (with a confirmation card) |
-| Memory per handler | Each engineer's services, and how they like updates |
-| Dispatch of 25 agents | A triage swarm working every open alert at once |
-| Durable pause and resume | An incident spanning shifts hands over with nothing lost |
-| Improver and versions | Tune the triage instructions against replayed incidents, approved by an SRE lead |
+| UnderCover                                    | SRE / app support                                                                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claims queue                                  | Alerts, tickets and incidents                                                                                                                                                        |
+| Claim agent decides approve, decline or refer | The triage agent groups duplicates, finds the likely cause, links the runbook, and proposes an action                                                                                |
+| $1,000 sign-off limit                         | **An action-risk limit**: read-only diagnosis and restarting a pod in staging are allowed; a production rollback, a failover or a scale-down waits for on-call sign-off              |
+| Cedar forbid on `pay_claim` > $1,000          | A Cedar forbid on `run_action` where `environment == "prod"` and `risk >= high`                                                                                                      |
+| The handlers' answer key                      | Resolved past incidents: the real root cause and the fix                                                                                                                             |
+| Cost of mistakes                              | A wrong rollback (downtime minutes × cost), a missed escalation (SLA breach), a needless page ($ of engineer time)                                                                   |
+| Success criteria                              | % of alerts triaged without a person, root-cause accuracy, every prod change approved by a person                                                                                    |
+| Context layer                                 | Runbooks, the service catalogue and owners, architecture docs, SLOs, escalation policy, past postmortems                                                                             |
+| Memory per customer                           | Memory per service: past incidents and known flaky dependencies                                                                                                                      |
+| Copilot                                       | **An on-call Copilot**: "What changed in payments in the last hour?", "Summarise the incident for handover", "Roll back checkout to the previous release" (with a confirmation card) |
+| Memory per handler                            | Each engineer's services, and how they like updates                                                                                                                                  |
+| Dispatch of 25 agents                         | A triage swarm working every open alert at once                                                                                                                                      |
+| Durable pause and resume                      | An incident spanning shifts hands over with nothing lost                                                                                                                             |
+| Improver and versions                         | Tune the triage instructions against replayed incidents, approved by an SRE lead                                                                                                     |
 
 ## The tools to give the agents
 

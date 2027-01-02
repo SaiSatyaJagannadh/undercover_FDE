@@ -65,13 +65,24 @@ npm run check   # every test and check
 
 Deploying to AWS follows [`labs/week3day5_lab1.ipynb`](labs/week3day5_lab1.ipynb).
 
+## What I learned
+
+- **Never let the model do the maths that matters.** Payouts, limits and confirmation cards come from code and the records. The model explains; code computes. A free model that "forgot" the arithmetic was caught by a backend check, not by luck.
+- **Guard money in more than one place.** The $1,000 limit is a 403 in the app, a Cedar policy at the Gateway, and a person's sign-off. A prompt alone is never a guardrail.
+- **Measure before you change anything.** Agree the cost of each kind of mistake with the business, score against the handlers' real decisions, and decide on held-out data. One wrongful payment can cost more than three small mistakes.
+- **Live runs find what unit tests can't.** With 25 agents, the backend deadlocked: all 40 worker threads waited on 4 database connections. The fix was to size the thread pool and the connection pool together, and it only showed up in production.
+- **A timeout isn't a refusal.** If the reply is lost, the work may have started. Undo only on a real refusal, and keep "one run at a time" in the database, because on AgentCore Runtime each session is its own machine.
+- **Let the AI act as the person.** The Copilot calls the app with the handler's own sign-in, so it can never do more than that handler may.
+
 Everything I learned building this, including the mistakes and how I fixed them, is packaged as a reusable agent skill: [`personal/skills/fde-development-skill-udemy`](personal/skills/fde-development-skill-udemy/SKILL.md). It also includes a blueprint for building the same kind of platform for SRE and app support.
 
 ---
 
 ## About the course
 
-I built this on Ed Donner's course **"AI FDE: The Forward Deployed Engineer & Agentic AI Architect"**, working as UnderCover's forward deployed engineer from a customer's spec through to production. The course materials and Ed's notes follow.
+I built this on Ed Donner's course **"AI FDE: The Forward Deployed Engineer & Agentic AI Architect"**, working as UnderCover's forward deployed engineer from a customer's spec through to production, with Claude Code as my coding agent.
+
+> **Everything below this line is Ed Donner's original course README, in his words**, kept for anyone following the course. "I" and "my build" below mean Ed.
 
 ### Key links
 

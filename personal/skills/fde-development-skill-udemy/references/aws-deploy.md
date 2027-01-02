@@ -2,16 +2,16 @@
 
 ## What runs where
 
-| Piece | Service | Notes |
-|---|---|---|
-| App (FastAPI and the built dashboard) | Lambda + Function URL (`undercover-app`) | Mangum. A zip with Linux wheels built by `uv pip install --target … --python-platform` |
-| Context layer | Lambda + Function URL (`undercover-context`) | SigV4 only |
-| Worker agents | AgentCore Runtime `undercover_default_agent` | One session per run. Async tasks keep it alive |
-| Copilot | AgentCore Runtime `undercover_default_copilot` | Session id = conversation id |
-| Tools for agents | AgentCore Gateway (MCP), two targets | Cedar Policy engine: allow app tools, allow context tools, forbid payments over $1,000 |
-| Memory | Two AgentCore Memories | Per customer (Semantic, Summary); per person (User Preference, Semantic) |
-| Secrets | AgentCore Identity (credential providers, in Secrets Manager) | Fetched on a session's first request |
-| Database and auth | Supabase (transaction pooler on port **6543**, Auth) | Not on AWS |
+| Piece                                 | Service                                                       | Notes                                                                                  |
+| ------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| App (FastAPI and the built dashboard) | Lambda + Function URL (`undercover-app`)                      | Mangum. A zip with Linux wheels built by `uv pip install --target … --python-platform` |
+| Context layer                         | Lambda + Function URL (`undercover-context`)                  | SigV4 only                                                                             |
+| Worker agents                         | AgentCore Runtime `undercover_default_agent`                  | One session per run. Async tasks keep it alive                                         |
+| Copilot                               | AgentCore Runtime `undercover_default_copilot`                | Session id = conversation id                                                           |
+| Tools for agents                      | AgentCore Gateway (MCP), two targets                          | Cedar Policy engine: allow app tools, allow context tools, forbid payments over $1,000 |
+| Memory                                | Two AgentCore Memories                                        | Per customer (Semantic, Summary); per person (User Preference, Semantic)               |
+| Secrets                               | AgentCore Identity (credential providers, in Secrets Manager) | Fetched on a session's first request                                                   |
+| Database and auth                     | Supabase (transaction pooler on port **6543**, Auth)          | Not on AWS                                                                             |
 
 ## The order (as in `labs/week3day5_lab1.ipynb`)
 
@@ -39,6 +39,7 @@
 ## Laptop parity
 
 `npm run dev` runs the same pieces locally:
+
 - the backend on :8000;
 - the worker agents' AgentCore app on :8080;
 - the Copilot on :8081;

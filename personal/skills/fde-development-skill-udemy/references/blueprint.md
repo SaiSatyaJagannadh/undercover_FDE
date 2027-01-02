@@ -18,10 +18,12 @@ People (browser) ──JWT──► App on Lambda (FastAPI + React)  ──► S
 ## 1. The backend (the system of record)
 
 **What it does:**
+
 - Owns the data and the rules.
 - Every route is under `/api`, with an `operation_id`, a one-line docstring and no optional inputs, so the generated API reads cleanly as tools.
 
 **What it needs:**
+
 - **A state machine for each unit of work.** In UnderCover: `waiting → in_progress → decided`, or `waiting_for_signoff` when over the limit, or `sent_back`.
 - **The limit, enforced in the route** (`pay_claim` returns 403 over $1,000). A person's sign-off releases the payment. The sign-off is a conditional update, so two at once can't both pay.
 - **Three kinds of caller:**
@@ -30,10 +32,11 @@ People (browser) ──JWT──► App on Lambda (FastAPI + React)  ──► S
   - a Copilot, with the person's JWT.
 
   Declare who may call each route with dependencies: `AGENT`, `SHARED` (either) or `SIGNED_IN`.
+
 - **One run at a time,** held by a single `work_slot` row. The app updates it inside a short transaction before creating runs, so two starts can't race.
 - **Hand-off of work to agents** through a small service module (`agent_service.py`, `copilot_service.py`) with two targets: a laptop URL, or `invoke_agent_runtime`.
   - "Never connected" or a refusal means not taken: undo your side.
-  - A timeout after sending means *maybe* taken: change nothing, and tell the person to reload.
+  - A timeout after sending means _maybe_ taken: change nothing, and tell the person to reload.
   - Retry `ConflictException` (the session is busy) a few times.
 - **Heartbeats:** work the agent hasn't reported on for 5 minutes shows as "stopped answering". A Copilot turn shows as stopped after 20 minutes.
 - **Scoring** (`score.py`): compare against the answer key with a confusion matrix, precision and recall, kappa, the cost of mistakes, and the straight-through rate. An LLM judge grades the written reasons against the human's.
@@ -101,6 +104,7 @@ See `context-layer.md`. In short: the business's own governed files, served read
 ## 5. The dashboard
 
 React and Vite, with views switching on the URL hash. Each page reads only through `/api`:
+
 - the queue and each item;
 - the scoreboard of evaluations;
 - the improvement rounds;

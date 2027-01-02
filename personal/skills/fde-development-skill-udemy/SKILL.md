@@ -1,6 +1,6 @@
 ---
 name: fde-development-skill-udemy
-description: Use this skill to build an agentic AI platform for a new business domain the way UnderCover was built, as a forward deployed engineer: from the customer's spec to production on AWS (Lambda, Bedrock AgentCore, Supabase). It covers agents that decide within limits, people who sign off risky actions, a context layer, durable state, memory, evaluations, a Copilot chat, and the deployment. Use it when the user wants to build, plan, design or deploy something "like UnderCover", an FDE project, or an agent platform for a domain such as SRE, incident response, app support, ticket triage, finance ops or claims. Also use it when they ask what was learned building UnderCover, or which mistakes to avoid.
+description: Use this skill to build an agentic AI platform for a new business domain the way UnderCover was built, as a forward deployed engineer: from the customer's spec to production on AWS (Lambda, Bedrock AgentCore, Supabase). It covers agents that decide within limits, people who sign off risky actions, a context layer, durable state, memory, evaluations, a Copilot chat, and the deployment. Use it when the user wants to build, plan, design or deploy something "like UnderCover", an FDE project, or an agent platform for a domain such as SRE, incident response, app support, ticket triage, finance ops or claims. Also use it when they ask what was learned building UnderCover or on the AI FDE course, which mistakes to avoid, or how to run an FDE engagement (discovery, success criteria, governance, handover).
 ---
 
 # FDE Development Skill (Udemy)
@@ -22,6 +22,7 @@ Treat the business as the customer. Get a written spec and an answer key of past
    - `references/aws-deploy.md`: deploying to Lambda and AgentCore, wiring it together, cost and teardown.
    - `references/mistakes-and-fixes.md`: every real problem hit and how it was diagnosed. Read it before deploying or load-testing.
    - `references/sre-example.md`: the whole pattern mapped onto SRE and app support, with a ready-to-use spec outline.
+   - `references/course-principles.md`: the principles from the course's three weekly summary sheets: running the engagement (discovery, RICE, governance, handover), autonomy per action, agent architecture, model choice and cost, evals, self-improvement, durable state, MCP and memory, security (the lethal trifecta, guardrails, gateways), the context layer, production and working with a coding agent. Read it to justify a design or to plan the engagement around the build.
 2. **For a new domain, map it first.** Fill this in with the user before writing code:
    - What is the queue? (claims, tickets, alerts, incidents)
    - What is the decision? (approve or decline, resolve, escalate, roll back)
